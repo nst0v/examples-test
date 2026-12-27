@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { copyFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,16 @@ import XLSX from 'xlsx'
 import { classify, extractParts, importOrder, readWorkbook } from './import.mjs'
 
 const data = fileURLToPath(new URL('../data/', import.meta.url))
+const present = await readdir(data).catch((error) => {
+  if (error.code === 'ENOENT') return []
+  throw error
+})
+const hasBooks = ['часть 1.xls', 'часть 2.xls'].every((file) => present.includes(file))
+// Полный комплект включает 2 книги, 8 фотографий, 4 шаблона и 4 примера.
+const hasAll = hasBooks && new Set(present.map((f) => classify(f)?.stem).filter(Boolean)).size === 18
+const templateTest = present.includes('blank_dsp.xls') ? test : test.skip
+const sampleTest = hasAll ? test : test.skip
+const orderTest = hasBooks ? test : test.skip
 const getSheet = (name) => readWorkbook(join(data, name + '.xls'))
 
 async function workspace(t) {
@@ -85,7 +95,7 @@ test('Заголовок и разделитель останавливают н
   assert.equal(result[6].thickness, null)
 })
 
-test('Изолированный эталон содержит семь позиций, оргалит учитывается отдельно', async () => {
+templateTest('Изолированный эталон содержит семь позиций, оргалит учитывается отдельно', async () => {
   const sheet = await getSheet('blank_dsp')
   const parts = extractParts(sheet, 0)
   assert.equal(parts.length, 7)
@@ -107,7 +117,7 @@ test('Изолированный эталон содержит семь пози
   assert.ok(sheet.J7.f)
 })
 
-test('Две клиентские книги импортируются независимо от шаблонов и примеров, без реквизитов и EXIF', async (t) => {
+sampleTest('Две книги импортируются отдельно от примеров и шаблонов, без реквизитов и EXIF', async (t) => {
   const dir = await workspace(t)
   const nested = join(dir, 'data/подпапка')
   await mkdir(nested)
@@ -156,7 +166,7 @@ test('Две клиентские книги импортируются неза
   }
 })
 
-test('Повторный импорт копии с C11 = 428 изменяет только данные этой ячейки', async (t) => {
+orderTest('Повторный импорт копии с C11 = 428 изменяет только данные этой ячейки', async (t) => {
   const dir = await workspace(t)
   const source = join(data, 'часть 2.xls')
   const copy = join(dir, 'data/часть 2.xls')
@@ -174,4 +184,45 @@ test('Повторный импорт копии с C11 = 428 изменяет �
   changed.cells[2] = 428
   assert.ok(JSON.stringify(after.parts) === JSON.stringify(before.parts))
   assert.equal((await getSheet('часть 2')).C11.v, 326)
+})
+
+test('Без одной или обеих книг CLI обнуляет демонстрацию и очищает только свои изображения', async (t) => {
+  const dir = await workspace(t)
+  const media = join(dir, 'public', 'media')
+  await mkdir(media, { recursive: true })
+  const run = async () => {
+    for (const name of ['7.jpg', 'uncorrect-1.jpg', 'correct-3.gif', 'product.jpg'])
+      await writeFile(join(media, name), 'пример')
+    const result = await importOrder(dir, { allowEmpty: true })
+    assert.equal(result.parts.length, 0)
+    assert.equal(result.photos.length, 0)
+    assert.deepEqual(JSON.parse(await readFile(join(dir, 'src/generated/order.json'), 'utf8')), result)
+    assert.deepEqual(await readdir(media), ['product.jpg'])
+  }
+  await run()
+  await writeFile(join(dir, 'data/часть 1.xls'), 'вторая книга отсутствует')
+  await writeFile(join(dir, 'data/7.jpg'), 'нельзя публиковать')
+  await run()
+  await rm(join(dir, 'data'), { recursive: true })
+  await run()
+})
+
+test('Пример WebP конвертируется локально в JPEG без EXIF', async (t) => {
+  const dir = await workspace(t)
+  const wb = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([])
+  XLSX.utils.sheet_add_aoa(sheet, [[1, 2]], { origin: 'B9' })
+  XLSX.utils.sheet_add_aoa(sheet, [[1, 2]], { origin: 'I10' })
+  XLSX.utils.book_append_sheet(wb, sheet, '1')
+  for (const name of ['часть 1.xls', 'часть 2.xls'])
+    XLSX.writeFile(wb, join(dir, 'data', name), { bookType: 'biff8' })
+  await sharp({ create: { width: 8, height: 8, channels: 3, background: 'white' } })
+    .webp()
+    .withMetadata()
+    .toFile(join(dir, 'data/uncorrect-1.webp'))
+  const result = await importOrder(dir)
+  assert.deepEqual(result.examples, ['uncorrect-1.jpg'])
+  const image = await sharp(join(dir, 'public/media/uncorrect-1.jpg')).metadata()
+  assert.equal(image.format, 'jpeg')
+  assert.equal(image.exif, undefined)
 })

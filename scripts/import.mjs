@@ -177,19 +177,34 @@ function bookInfo(sheet, book) {
 async function prepareImage(path, name, dir) {
   const input = sharp(path)
   const { format } = await input.metadata()
-  if (format !== 'jpeg' && format !== 'gif') throw new Error(`Неожиданный формат изображения «${name}».`)
+  if (format !== 'jpeg' && format !== 'gif' && format !== 'webp')
+    throw new Error(`Неожиданный формат изображения «${name}».`)
   // Re-encode without EXIF, GPS, device details, comments or a thumbnail.
   const output = input.rotate()
   if (name.endsWith('.gif')) await output.gif().toFile(join(dir, name))
   else await output.jpeg({ quality: 95, chromaSubsampling: '4:4:4' }).toFile(join(dir, name))
 }
 
-export async function importOrder(directory = root) {
-  const sources = await discover(join(directory, 'data'))
-  const media = join(directory, 'public/media')
-  const generated = join(directory, 'src/generated')
-  for (const name of books) {
-    if (!sources.has(name)) throw new Error(`Не найдена книга «${name}».`)
+// The constructor is independent of the optional local demonstration. Never leave
+// a previous client's generated files in a new build when those sources are missing.
+export async function importOrder(directory = root, { allowEmpty = false } = {}) {
+  const data = join(directory, 'data')
+  const sources = await discover(data).catch((error) => {
+    if (allowEmpty && error.code === 'ENOENT' && error.path === data) return new Map()
+    throw error
+  })
+  const missing = books.find((stem) => !sources.has(stem))
+  if (missing) {
+    if (!allowEmpty) throw new Error(`Не найдена книга «${missing}».`)
+    return saveOrder(directory, new Map(), {
+      parts: [],
+      books: [],
+      photos: [],
+      templates: [],
+      examples: [],
+      nameMismatch: false,
+      templateJ7Formula: false,
+    })
   }
   const availableTemplates = templates.filter((stem) => sources.has(stem))
   let templateJ7Formula = false
@@ -214,6 +229,12 @@ export async function importOrder(directory = root) {
     templates: availableTemplates.map((stem) => stem + '.xls'),
     templateJ7Formula,
   }
+  return saveOrder(directory, sources, order)
+}
+
+async function saveOrder(directory, sources, order) {
+  const media = join(directory, 'public/media')
+  const generated = join(directory, 'src/generated')
   await mkdir(media, { recursive: true })
   await mkdir(generated, { recursive: true })
   for (const stem of [...examples, ...photos.map(String)]) {
@@ -225,4 +246,5 @@ export async function importOrder(directory = root) {
   return order
 }
 
-if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) await importOrder()
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url))
+  await importOrder(root, { allowEmpty: true })

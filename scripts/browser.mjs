@@ -1,12 +1,14 @@
 import { chromium } from 'playwright'
 import { AxeBuilder } from '@axe-core/playwright'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { preview } from 'vite'
 import assert from 'node:assert/strict'
 
 // Against the production build only. Every run uses a temporary browser profile.
+const demo = JSON.parse(await readFile(new URL('../src/generated/order.json', import.meta.url), 'utf8'))
+const fullDemo = demo.books.length === 2 && demo.photos.length === 8 && demo.examples.length === 4
 const browser = await chromium.launch({
-  executablePath: process.env.CHROMIUM_PATH || chromium.executablePath(),
+  executablePath: process.env.CHROMIUM_PATH || undefined,
 })
 const server = await preview({ preview: { host: '127.0.0.1', port: 0, open: false } })
 const base = server.resolvedUrls.local[0]
@@ -41,6 +43,10 @@ async function run(width, height, largeText = false) {
   const loc = (selector) => page.locator(selector).first()
   const click = (selector) => loc(selector).click()
   const tab = (index) => click('.tabs button:nth-child(' + index + ')')
+  const expectFocus = async (selector) => {
+    await page.waitForFunction((s) => document.activeElement?.matches(s), selector)
+    assert(await loc(selector).evaluate((el) => el === document.activeElement))
+  }
   const esc = () => page.keyboard.press('Escape')
   const openList = async () => {
     if (nav) await click('.select-part')
@@ -100,8 +106,15 @@ async function run(width, height, largeText = false) {
   async function top() {
     await page.evaluate(() => window.scrollTo(0, 0))
   }
-  await page.goto(base, { waitUntil: 'networkidle' })
+  await page.goto(new URL('review.html', base).href, { waitUntil: 'networkidle' })
   if (largeText) await page.evaluate(() => (document.documentElement.style.fontSize = '200%'))
+  if (!fullDemo) {
+    await loc('.bar').waitFor()
+    if (!demo.parts.length) await page.getByText('Нет заполненных позиций').waitFor()
+    await shot('01-compare', false, true)
+    await context.close()
+    return
+  }
   await shot('01-compare', false, true)
   if (!largeText) {
     const bands = await loc('.diagram').boundingBox()
@@ -145,7 +158,7 @@ async function run(width, height, largeText = false) {
   await loc('.try').focus()
   await page.keyboard.press('Enter')
   assert((await loc('#trial').inputValue()) === '428')
-  assert(await loc('#trial').evaluate((el) => el === document.activeElement))
+  await expectFocus('#trial')
   await top()
   await shot('05-trial')
   await shot('05-trial-full', true)
@@ -162,7 +175,7 @@ async function run(width, height, largeText = false) {
   await tab(1)
   await click('.trial button')
   assert((await page.locator('#trial').count()) === 0)
-  assert(await loc('.try').evaluate((el) => el === document.activeElement))
+  await expectFocus('.try')
   await click('.rules')
   await click('.more summary')
   await shot('06-detail', true)
@@ -174,7 +187,7 @@ async function run(width, height, largeText = false) {
   await tab(1)
   await click('.work-actions .primary')
   await esc()
-  assert(await loc('.work-actions .primary').evaluate((el) => el === document.activeElement))
+  await expectFocus('.work-actions .primary')
   await click('.work-actions .primary')
   await click('dialog .primary')
   await click('.toast button')
@@ -265,6 +278,8 @@ async function run(width, height, largeText = false) {
 }
 
 try {
+  if (!fullDemo)
+    console.log('Локальные материалы отсутствуют или неполны. Детальные сценарии демонстрации пропущены.')
   for (const [w, h] of [
     [1366, 768],
     [390, 844],
