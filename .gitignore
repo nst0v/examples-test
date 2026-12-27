@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+public/media/
+src/generated/
+*.tsbuildinfo
+screenshots/
+.playwright/
+.DS_Store
