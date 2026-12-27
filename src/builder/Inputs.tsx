@@ -4,26 +4,13 @@ import { interpretNumber, forbidden, type Bounds } from './fields'
 import { MAX_TEXT } from './limits'
 
 type NumProps = Bounds & {
-  issueId?: string
-  prefix?: string
   title: string
   value: number
   edit: (n: number) => void
   unit?: string
   problem?: string
 }
-export function Num({
-  issueId,
-  prefix,
-  title,
-  value,
-  edit,
-  unit = 'мм',
-  min,
-  max,
-  decimal = false,
-  problem = '',
-}: NumProps) {
+export function Num({ title, value, edit, unit = 'мм', min, max, decimal = false, problem = '' }: NumProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const [warning, warn] = useState('')
   const timer = useRef<number | undefined>(undefined)
@@ -37,8 +24,7 @@ export function Num({
       : value > 0 && (value < min || value > max)
         ? 'От ' + fmt(min) + ' до ' + fmt(max) + '.'
         : ''
-  const error = warning || problem || (issueId ? '' : previous)
-  const invalid = !!error || !!issueId
+  const error = warning || problem || previous
   // During entry the input can hold a prefix (e.g. “2” in 22,5).
   // Never send a partial decimal, an empty string or a rejected paste to geometry.
   useEffect(
@@ -72,15 +58,12 @@ export function Num({
   }
   return (
     <label className="cb-field">
-      <span>
-        {prefix}
-        {title}
-      </span>
-      <div className={'cb-input' + (invalid ? ' invalid' : '')}>
+      <span>{title}</span>
+      <div className={'cb-input' + (error ? ' invalid' : '')}>
         <input
           aria-label={title}
-          aria-invalid={invalid}
-          aria-describedby={issueId ? id + ' ' + issueId : id}
+          aria-invalid={!!error}
+          aria-describedby={id}
           autoComplete="off"
           inputMode={decimal ? 'decimal' : 'numeric'}
           value={draft ?? (value ? fmt(value) : '')}
@@ -179,7 +162,6 @@ export function Num({
 }
 
 type TextProps = {
-  prefix?: string
   title: string
   value: string
   edit: (v: string) => void
@@ -190,7 +172,6 @@ type TextProps = {
   list?: string
 }
 export function Text({
-  prefix,
   title,
   value,
   edit,
@@ -205,10 +186,7 @@ export function Text({
   const message = problem || warning
   return (
     <label className="cb-field">
-      <span>
-        {prefix}
-        {title}
-      </span>
+      <span>{title}</span>
       <input
         aria-label={title}
         type="text"

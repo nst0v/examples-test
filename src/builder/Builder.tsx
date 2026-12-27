@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import {
   Plus,
   ArrowRight,
+  CheckCircle2,
   FileSpreadsheet,
   Download,
   ChevronDown,
   ChevronRight,
   List,
+  PlusCircle,
   Undo2,
   Redo2,
   Copy,
@@ -14,9 +16,13 @@ import {
   Scan,
   FileImage,
   TriangleAlert,
+  CircleAlert,
   Check,
+  ListChecks,
+  Pencil,
+  Layers,
+  MoreHorizontal,
 } from 'lucide-react'
-import { displayIssue, Issue, steps, groupIssues, stepFor, summary } from './Overview'
 import { Board } from './Board'
 import { Modal, Controls } from './Controls'
 import { blank, example, samples, uid, needsDrawing, type Step } from './base'
@@ -28,9 +34,24 @@ import { placeDrill } from './placement'
 import type { Customer, Cut, Side, Concern } from './types'
 import { drawingSvg, drawingJpeg } from './drawingExport'
 
+const tabs: { id: Step; name: string }[] = [
+  { id: 'size', name: 'Размеры' },
+  { id: 'edge', name: 'Кромка' },
+  { id: 'holes', name: 'Отверстия' },
+]
 type Order = { parts: Cut[]; current: string; demo: boolean }
 type Dialog =
-  'new' | 'load' | 'rules' | 'list' | 'check' | 'export' | 'drawing' | 'delete' | 'examples' | 'error' | null
+  | 'new'
+  | 'load'
+  | 'actions'
+  | 'list'
+  | 'check'
+  | 'export'
+  | 'drawing'
+  | 'delete'
+  | 'examples'
+  | 'error'
+  | null
 const cacheKey = 'dsp.builder.v1'
 function start(parts: Cut[], demo = false): Order {
   return { parts, current: parts[0].key, demo }
@@ -74,18 +95,15 @@ function drawing(p: Cut) {
     return { message: e instanceof Error ? e.message : 'Эскиз недоступен' }
   }
 }
+function unique(list: Concern[]) {
+  return list.filter((a, i) => list.findIndex((x) => x.title === a.title && x.detail === a.detail) === i)
+}
 export function Builder() {
   const [order, setOrder] = useState<Order>(read)
   const { parts, demo } = order,
     p = parts.find((v) => v.key === order.current) ?? parts[0]
   const [step, setStep] = useState<Step>('size'),
     [side, setSide] = useState<Side>('top')
-  const [allSides, setAllSides] = useState(false)
-  const [menu, setMenu] = useState(false)
-  const [deleted, setDeleted] = useState(false)
-  const title = useRef<HTMLButtonElement>(null)
-  const actions = useRef<HTMLDivElement>(null)
-  const accordion = useRef<HTMLDivElement>(null)
   const [hole, setHole] = useState(''),
     [place, setPlace] = useState(false)
   const [panel, setPanel] = useState<Dialog>(null),
@@ -117,104 +135,29 @@ export function Builder() {
       setLocal(false)
     }
   }, [order])
-  const checks = parts.map((part) => ({ part, list: validate(part, parts).map(displayIssue) }))
+  const checks = parts.map((part) => ({ part, list: validate(part, parts) }))
   const warnings = checks.filter((v) => v.list.length)
   const alerts = checks.find((v) => v.part.key === p.key)!.list
+  const problem = alerts[0]
   const blocking = warnings.some((v) => v.list.some((a) => a.level === 'error'))
   const selected = step === 'holes' && !place ? (p.holes.find((h) => h.key === hole) ?? p.holes[0])?.key : ''
-  useEffect(() => {
-    if (!menu) return
-    const dismiss = (e: Event) => {
-      if (!actions.current?.contains(e.target as Node)) setMenu(false)
-    }
-    const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMenu(false)
-        title.current?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', dismiss)
-    document.addEventListener('focusin', dismiss)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('pointerdown', dismiss)
-      document.removeEventListener('focusin', dismiss)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [menu])
-  useEffect(() => {
-    if (!deleted) return
-    const timer = window.setTimeout(() => setDeleted(false), 8000)
-    return () => window.clearTimeout(timer)
-  }, [deleted])
-  useEffect(() => {
-    setAllSides(false)
-  }, [p.key])
-  useEffect(() => {
-    const el = accordion.current
-    if (!el) return
-    const current = el.querySelector<HTMLElement>('.step.open')
-    if (current)
-      el.scrollTop = current.offsetTop + current.offsetHeight > el.clientHeight ? current.offsetTop : 0
-  }, [step, p.key, place])
   const mode = (s: Step) => {
     setPlace(false)
     setStep(s)
   }
-  function revealEditor() {
-    const stage = document.querySelector('.cb-stage')
-    const form = document.querySelector('.cb-form')
-    const footer = document.querySelector('.next-action')
-    if (!stage || !form || !footer || !matchMedia('(max-width:760px)').matches) return
-    const excess = window.scrollY + form.getBoundingClientRect().bottom - footer.getBoundingClientRect().top
-    const beforeDrawing = window.scrollY + stage.getBoundingClientRect().top
-    const header = document.querySelector('.topbar')?.getBoundingClientRect().height ?? 0
-    const offset = excess <= 0 ? 0 : excess <= header ? header : beforeDrawing
-    window.scrollTo({ top: offset })
-  }
-  const openStep = (s: Step) => {
-    if (s === 'edge' && step !== 'edge' && !allSides) {
-      const problemSide = alerts.find((a) => a.field === 'edge' && a.level === 'error' && a.side)?.side
-      if (problemSide) setSide(problemSide)
-    }
-    if (s === 'holes' && step !== 'holes' && !p.holes.some((h) => h.key === hole)) {
-      const badHole = alerts.find((a) => a.hole && a.level === 'error')?.hole
-      if (badHole) setHole(badHole)
-    }
-    mode(s)
-    requestAnimationFrame(() => {
-      document.getElementById('step-' + s)?.focus({ preventScroll: true })
-      revealEditor()
-    })
-  }
   const close = () => {
-    setMenu(false)
     setPending([])
     setPanel(null)
   }
   function select(key: string, issue?: Concern) {
     setOrder({ ...order, current: key })
     setHole(issue?.hole ?? '')
-    setSide(issue?.field === 'edge' && issue.side ? issue.side : 'top')
-    setAllSides(false)
-    mode(stepFor(issue))
+    setSide(issue?.side ?? 'top')
+    mode(issue?.field === 'holes' ? 'holes' : issue?.field === 'edge' ? 'edge' : 'size')
     close()
     window.scrollTo({ top: 0 })
-    if (issue)
-      requestAnimationFrame(() => {
-        if (issue.hole) focusHole()
-        else {
-          const first = accordion.current?.querySelector<HTMLElement>(
-            '.step.open :is(input, select)[aria-invalid=true]:not(:disabled)',
-          )
-          const target = first || document.getElementById('step-' + stepFor(issue))
-          target?.focus({ preventScroll: true })
-          target?.scrollIntoView({ block: 'nearest' })
-        }
-      })
   }
   function commit(o: Order) {
-    setDeleted(false)
     history.current = { past: [...history.current.past.slice(-49), order], future: [] }
     setOrder(o)
   }
@@ -231,7 +174,6 @@ export function Builder() {
     const { past, future } = history.current
     const other = (redo ? future : past).pop()
     if (!other) return
-    setDeleted(false)
     ;(redo ? past : future).push(order)
     setOrder(other)
     setPlace(false)
@@ -360,30 +302,15 @@ export function Builder() {
   }
   const preview = panel === 'drawing' ? drawing(p) : null
   const count = parts.filter(needsDrawing).length
+  const damaged = alerts.filter((a) => a.title === problem?.title && a.detail === problem.detail).length
+  const summary =
+    damaged === 2 && problem?.title === 'Центр отверстия за краем'
+      ? 'Два отверстия за краем детали'
+      : problem?.title
   const setCurrentHole = (key: string) => {
     mode('holes')
     setHole(key)
   }
-  function focusHole() {
-    document.querySelector<HTMLElement>('.cb-bore.cb-selected')?.focus({ preventScroll: true })
-    revealEditor()
-  }
-  const showHole = (a: Concern) => {
-    if (!a.hole) return
-    setCurrentHole(a.hole)
-    requestAnimationFrame(focusHole)
-  }
-  function selectEdge(s: Side) {
-    setSide(s)
-    setAllSides(false)
-    mode('edge')
-  }
-  function action(dialog: Dialog) {
-    setMenu(false)
-    title.current?.focus()
-    setPanel(dialog)
-  }
-  const next = steps[steps.findIndex((t) => t.id === step) + 1]
   return (
     <>
       <input
@@ -406,13 +333,10 @@ export function Builder() {
             <i />
           </div>
           <b>ДСП Комплект</b>
-          <h1>Конструктор деталей</h1>
+          <span>Конструктор деталей</span>
         </div>
         <div className="toolbar">
-          <button className="rules-link" aria-haspopup="dialog" onClick={() => setPanel('rules')}>
-            Правила
-          </button>
-          <button className="quiet new-order" onClick={() => setPanel('new')}>
+          <button className="quiet" onClick={() => setPanel('new')}>
             <Plus />
             <span>Новый заказ</span>
           </button>
@@ -425,12 +349,7 @@ export function Builder() {
             <FileSpreadsheet />
             <span>Открыть Excel</span>
           </button>
-          <button
-            className="secondary download"
-            aria-label="Скачать заказ"
-            disabled={working}
-            onClick={openExport}
-          >
+          <button className="cta" disabled={working} onClick={openExport}>
             <Download />
             <span>
               Скачать<span className="long"> заказ</span>
@@ -439,85 +358,13 @@ export function Builder() {
         </div>
       </header>
       <main className="cb-layout">
-        <section
-          className={'workspace' + (parts.length === 1 && !place ? ' single' : '')}
-          aria-label="Вид детали"
-        >
+        <section className="workspace" aria-label="Вид детали">
           <div className="cb-head">
             <div className="pick-title">
-              <div className="part-actions" ref={actions}>
-                <button
-                  className="cb-title"
-                  ref={title}
-                  aria-expanded={menu}
-                  aria-controls={menu ? 'part-menu' : undefined}
-                  onClick={() => setMenu(!menu)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault()
-                      setMenu(true)
-                      requestAnimationFrame(() =>
-                        actions.current?.querySelector<HTMLButtonElement>('.part-menu button')?.focus(),
-                      )
-                    }
-                  }}
-                >
-                  Деталь № {p.id || '—'}
-                  <ChevronDown />
-                </button>
-                {menu && (
-                  <div
-                    className="part-menu"
-                    id="part-menu"
-                    role="group"
-                    aria-label="Действия с деталью"
-                    onKeyDown={(e) => {
-                      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-                      e.preventDefault()
-                      const items = Array.from(e.currentTarget.querySelectorAll('button')).filter(
-                        (b) => b.getClientRects().length,
-                      )
-                      const i = items.indexOf(e.target as HTMLButtonElement)
-                      const dir = e.key === 'ArrowDown' ? 1 : -1
-                      items[
-                        e.key === 'Home'
-                          ? 0
-                          : e.key === 'End'
-                            ? items.length - 1
-                            : (i + dir + items.length) % items.length
-                      ].focus()
-                    }}
-                  >
-                    <button
-                      onClick={() => {
-                        add()
-                        title.current?.focus()
-                      }}
-                    >
-                      <Plus />
-                      Добавить деталь
-                    </button>
-                    <button
-                      onClick={() => {
-                        add(true)
-                        title.current?.focus()
-                      }}
-                    >
-                      <Copy />
-                      Дублировать
-                    </button>
-                    <button onClick={() => action('list')}>Детали заказа</button>
-                    <button onClick={() => action('examples')}>Примеры</button>
-                    <button className="mobile-order" onClick={() => action('new')}>
-                      Новый заказ
-                    </button>
-                    <button className="remove" onClick={() => action('delete')}>
-                      <Trash2 />
-                      Удалить
-                    </button>
-                  </div>
-                )}
-              </div>
+              <button className="cb-title" onClick={() => setPanel('list')}>
+                Деталь № {p.id || '—'}
+                <ChevronDown />
+              </button>
               {demo && (
                 <button className="sample" onClick={() => setPanel('examples')}>
                   Пример
@@ -548,16 +395,21 @@ export function Builder() {
                 <Scan />
                 <span>Эскиз</span>
               </button>
+              <button className="icon" aria-label="Действия с деталью" onClick={() => setPanel('actions')}>
+                <MoreHorizontal />
+              </button>
             </div>
           </div>
-          <div className="cb-stage">
+          <div className="cb-sheet">
             <Board
               p={p}
               alerts={alerts}
               step={step}
               side={side}
-              allSides={allSides}
-              selectEdge={selectEdge}
+              selectEdge={(s) => {
+                setSide(s)
+                mode('edge')
+              }}
               selectHole={setCurrentHole}
               selected={selected ?? ''}
               allowNew={place}
@@ -571,148 +423,88 @@ export function Builder() {
                 setCurrentHole(newHole.key)
               }}
             />
-          </div>
-          <div className={'canvas-hint' + (place && placeError ? ' danger' : '')} aria-live="polite">
-            {place ? (
-              placeError ? (
-                'Слишком близко к краю. Выберите точку внутри детали.'
-              ) : (
-                'Нажмите в точке сверления'
-              )
-            ) : (
-              <>
-                <span>
-                  Готовый размер<span className="long"> с кромкой</span>, мм
-                </span>
-                {Object.values(p.edges).some(Boolean) && <span className="edge-key">Кромка</span>}
-              </>
-            )}
-          </div>
-          <footer className="tray">
-            <button className="quiet list" onClick={() => setPanel('list')}>
-              <List />
-              {quantity(parts.length)}
-            </button>
-            <div ref={tray} className="tray-scroll" style={{ position: 'relative' }}>
-              {checks.map(({ part: c, list }) => (
-                <button
-                  className="token"
-                  key={c.key}
-                  onClick={() => select(c.key)}
-                  aria-pressed={c.key === p.key}
-                >
-                  <span className={'chip cb-' + samples(c.decor)} />№ {c.id || '—'}
-                  {list.length > 0 && <i className={list[0].level} />}
-                </button>
-              ))}
-              <button
-                className="icon add"
-                aria-label="Добавить деталь"
-                title="Добавить деталь"
-                onClick={() => add()}
-              >
-                <Plus />
-              </button>
+            <div className={'canvas-hint' + (place && placeError ? ' danger' : '')} aria-live="polite">
+              {place
+                ? placeError
+                  ? 'Слишком близко к краю. Выберите точку внутри детали.'
+                  : 'Нажмите в точке сверления'
+                : step === 'edge'
+                  ? 'Выберите сторону детали'
+                  : step === 'holes' && p.holes.length
+                    ? 'Выберите отверстие на детали'
+                    : 'Готовый размер с кромкой, мм'}
             </div>
-          </footer>
-          {deleted && (
-            <div className="restore" role="status">
-              Деталь удалена<button onClick={() => undo()}>Отменить</button>
-            </div>
-          )}
+          </div>
+          <button
+            className={'report ' + (problem?.level ?? 'good')}
+            onClick={() => (problem ? select(p.key, problem) : setPanel('check'))}
+          >
+            {problem?.level === 'error' ? <CircleAlert /> : problem ? <TriangleAlert /> : <CheckCircle2 />}
+            <span aria-live="polite">
+              <strong>{summary ?? 'По этой детали замечаний нет'}</strong>
+              {problem && <small>{problem.detail}</small>}
+            </span>
+            <ChevronRight />
+          </button>
         </section>
-        <aside className="inspector" aria-label="Параметры детали">
-          <div className="steps" ref={accordion}>
-            {steps.map((t, i) => {
-              const open = t.id === step
-              const issues = alerts.filter((a) => stepFor(a) === t.id)
-              const group = groupIssues(issues)[0]
-              const detail = summary(t.id, p)
-              return (
-                <section className={'step' + (open ? ' open' : '')} key={t.id}>
-                  <h2>
-                    <button
-                      id={'step-' + t.id}
-                      className="step-toggle"
-                      aria-expanded={open}
-                      aria-controls={'fields-' + t.id}
-                      aria-describedby={
-                        open ? undefined : 'summary-' + t.id + (group ? ' issue-' + t.id : '')
-                      }
-                      onClick={() => openStep(t.id)}
-                      onKeyDown={(e) => {
-                        const movement = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
-                        if (!movement) return
-                        e.preventDefault()
-                        document
-                          .getElementById('step-' + steps[(i + movement + steps.length) % steps.length].id)
-                          ?.focus()
-                      }}
-                    >
-                      <span aria-hidden="true" className="step-number">
-                        {i + 1}
-                      </span>
-                      <span className="step-copy">
-                        {t.name}
-                        {!open && (
-                          <span
-                            aria-hidden="true"
-                            className="step-summary"
-                            id={'summary-' + t.id}
-                            title={detail}
-                          >
-                            {detail}
-                          </span>
-                        )}
-                      </span>
-                      <ChevronDown />
-                    </button>
-                  </h2>
-                  {!open && group && (
-                    <div id={'issue-' + t.id}>
-                      <Issue part={p} group={group} show={showHole} compact />
-                    </div>
-                  )}
-                  <div id={'fields-' + t.id} hidden={!open} role="region" aria-labelledby={'step-' + t.id}>
-                    {open && (
-                      <Controls
-                        key={p.key}
-                        alerts={issues}
-                        p={p}
-                        step={step}
-                        side={side}
-                        allSides={allSides}
-                        setAllSides={setAllSides}
-                        setSide={selectEdge}
-                        position={hole}
-                        pick={setHole}
-                        showHole={showHole}
-                        update={update}
-                        place={place}
-                        setPlace={(v) => {
-                          setPlace(v)
-                          if (v) window.scrollTo({ top: 0 })
-                        }}
-                      />
-                    )}
-                  </div>
-                </section>
-              )
-            })}
+        <aside className="inspector">
+          <h1>Параметры детали</h1>
+          <div className="tabs" role="group" aria-label="Настройка детали">
+            {tabs.map((t) => (
+              <button key={t.id} aria-pressed={t.id === step} onClick={() => mode(t.id)}>
+                {t.name}
+              </button>
+            ))}
           </div>
-          <div className="next-action">
-            <button className="cta next" onClick={() => (next ? openStep(next.id) : setPanel('check'))}>
-              {steps.find((t) => t.id === step)!.next}
-              <ArrowRight />
-            </button>
-          </div>
+          <Controls
+            key={p.key}
+            numberIssue={alerts.find((a) => a.field === 'number' && /номер/iu.test(a.title))?.title}
+            p={p}
+            step={step}
+            side={side}
+            setSide={setSide}
+            position={hole}
+            pick={setHole}
+            update={update}
+            switchStep={mode}
+            place={place}
+            setPlace={setPlace}
+            finish={() => setPanel('check')}
+          />
         </aside>
       </main>
-      {!local && (
-        <div className="storage-error" role="alert">
-          Браузер не смог сохранить черновик. Скачайте заказ перед закрытием.
+      <footer className="tray">
+        <button className="quiet list" onClick={() => setPanel('list')}>
+          <List />
+          {quantity(parts.length)}
+        </button>
+        <div ref={tray} className="tray-scroll" style={{ position: 'relative' }}>
+          {checks.map(({ part: c, list }) => (
+            <button
+              className="token"
+              key={c.key}
+              onClick={() => select(c.key)}
+              aria-pressed={c.key === p.key}
+            >
+              <span className={'chip cb-' + samples(c.decor)} />№ {c.id || '—'}
+              {list.length > 0 && <i className={list[0].level} />}
+            </button>
+          ))}
+          <button
+            className="icon add"
+            aria-label="Добавить деталь"
+            title="Добавить деталь"
+            onClick={() => add()}
+          >
+            <Plus />
+          </button>
         </div>
-      )}
+        <button className="quiet check-order" onClick={() => setPanel('check')}>
+          <ListChecks />
+          Проверить заказ{warnings.length > 0 && <span>{warnings.length}</span>}
+        </button>
+      </footer>
+      {!local && <div role="alert">Браузер не смог сохранить черновик. Скачайте заказ перед закрытием.</div>}
       {panel === 'list' && (
         <Modal title="Детали заказа" close={close}>
           <div className="order-list">
@@ -727,11 +519,7 @@ export function Builder() {
                     {v.decor || 'Без декора'} · {v.qty} шт.
                   </small>
                 </span>
-                {list.length ? (
-                  <TriangleAlert className={list[0].level === 'error' ? 'danger' : 'warn'} />
-                ) : (
-                  <Check />
-                )}
+                {list.length ? <TriangleAlert className="warn" /> : <Check />}
               </button>
             ))}
           </div>
@@ -741,6 +529,30 @@ export function Builder() {
           </button>
           <button className="textbtn" onClick={() => setPanel('examples')}>
             Открыть пример
+          </button>
+        </Modal>
+      )}
+      {panel === 'actions' && (
+        <Modal title={'Деталь № ' + (p.id || '—')} close={close}>
+          <button className="quiet" onClick={() => add(true)}>
+            <Copy />
+            Создать копию
+          </button>
+          <button className="quiet" onClick={() => add()}>
+            <PlusCircle />
+            Добавить деталь
+          </button>
+          <button className="quiet" onClick={() => setPanel('new')}>
+            <Pencil />
+            Новый заказ
+          </button>
+          <button className="quiet" onClick={() => setPanel('examples')}>
+            <Layers />
+            Примеры
+          </button>
+          <button className="quiet danger" onClick={() => setPanel('delete')}>
+            <Trash2 />
+            Удалить деталь
           </button>
         </Modal>
       )}
@@ -769,12 +581,11 @@ export function Builder() {
       {panel === 'delete' && (
         <Modal title={'Удалить деталь № ' + (p.id || '—') + '?'} close={close}>
           <button
-            className="secondary"
+            className="secondary danger"
             onClick={() => {
               const rest = parts.filter((v) => v.key !== p.key)
               const next = rest.length ? rest : [blank()]
               commit(start(next, !!rest.length && demo))
-              setDeleted(true)
               mode('size')
               close()
             }}
@@ -834,30 +645,49 @@ export function Builder() {
               {warnings.map(({ part: v, list }) => (
                 <div key={v.key}>
                   <h3>Деталь № {v.id || '—'}</h3>
-
-                  {groupIssues(list).map((group, i) => (
-                    <div className="result" key={i}>
-                      <Issue part={v} group={group} />
-                      {group[0].hole ? (
-                        <div className="issue-actions">
-                          {group.map((a) => (
-                            <button className="issue-link" key={a.hole} onClick={() => select(v.key, a)}>
-                              Показать отверстие № {v.holes.findIndex((h) => h.key === a.hole) + 1}
-                            </button>
-                          ))}
-                        </div>
+                  {unique(list).map((a, i) => (
+                    <button onClick={() => select(v.key, a)} key={i}>
+                      {a.level === 'error' ? (
+                        <CircleAlert className="danger" />
                       ) : (
-                        <button className="issue-link" onClick={() => select(v.key, group[0])}>
-                          К полю
-                          <ChevronRight />
-                        </button>
+                        <TriangleAlert className="warn" />
                       )}
-                    </div>
+                      <span>
+                        <b>{a.title}</b>
+                        <small>{a.detail}</small>
+                      </span>
+                      <ChevronRight />
+                    </button>
                   ))}
                 </div>
               ))}
             </div>
           )}
+          <details className="references">
+            <summary>Правила производства</summary>
+            <p>
+              Проверяются прямоугольные детали. Другие операции и наличие декоров уточните у производства.
+            </p>
+            <p>
+              Номер и количество до 9999, до 120 отверстий на детали — ограничения конструктора. В одном
+              бланке 30 строк.
+            </p>
+            <nav aria-label="Правила ДСП Комплект">
+              {[
+                ['Бланки и размеры', 'instrukcii.html'],
+                ['Распил', 'raspil_dsp.html'],
+                ['Кромка', 'naneseniekromki.html'],
+                ['Сверление', 'i_prisadka.html'],
+                ['Отступы', 'otstup-8mm.html'],
+                ['Прайс-листы', 'ceni.html'],
+                ['Система 32 (PDF)', 'System_32.pdf'],
+              ].map(([label, path]) => (
+                <a href={'https://dspkomplekt.ru/' + path} target="_blank" rel="noreferrer" key={path}>
+                  {label}
+                </a>
+              ))}
+            </nav>
+          </details>
           {blocking ? (
             <button
               className="cta"
@@ -883,34 +713,6 @@ export function Builder() {
               <ArrowRight />
             </button>
           )}
-        </Modal>
-      )}
-      {panel === 'rules' && (
-        <Modal title="Правила производства" close={close}>
-          <div className="references">
-            <p>
-              Проверяются прямоугольные детали. Другие операции и наличие декоров уточните у производства.
-            </p>
-            <p>
-              Номер и количество до 9999, до 120 отверстий на детали — ограничения конструктора. В одном
-              бланке 30 строк.
-            </p>
-            <nav aria-label="Правила ДСП Комплект">
-              {[
-                ['Бланки и размеры', 'instrukcii.html'],
-                ['Распил', 'raspil_dsp.html'],
-                ['Кромка', 'naneseniekromki.html'],
-                ['Сверление', 'i_prisadka.html'],
-                ['Отступы', 'otstup-8mm.html'],
-                ['Прайс-листы', 'ceni.html'],
-                ['Система 32 (PDF)', 'System_32.pdf'],
-              ].map(([label, path]) => (
-                <a href={'https://dspkomplekt.ru/' + path} target="_blank" rel="noreferrer" key={path}>
-                  {label}
-                </a>
-              ))}
-            </nav>
-          </div>
         </Modal>
       )}
       {panel === 'drawing' && (

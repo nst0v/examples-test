@@ -12,7 +12,6 @@
     "test:browser": "node scripts/browser.mjs && node scripts/gallery.mjs",
     "build:pages": "vite build --mode pages && node scripts/pages.mjs",
     "test:builder": "node scripts/builder.mjs",
-    "test:visual": "node scripts/visual-builder.mjs",
     "test:motion": "node scripts/motion.mjs",
     "test:limits": "node scripts/boundaries.mjs"
   },

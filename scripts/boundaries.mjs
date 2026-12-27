@@ -36,8 +36,7 @@ async function check(width) {
   await field('Длина распила').waitFor()
   const thickness = field('Толщина плиты')
   assert.deepEqual(await supported(thickness), ['8', '16', '25', '32', '3.2'])
-  assert(await field('Номер детали').isVisible())
-  assert(await field('Примечание').isVisible())
+  await page.getByText('Номер и примечание', { exact: true }).click()
   for (const [name, key, max] of [
     ['Длина распила', 'b', 2770],
     ['Ширина распила', 'c', 2040],
@@ -84,6 +83,7 @@ async function check(width) {
       assert.equal((await order())[key], n)
     }
   }
+  await page.getByText('Номер и примечание', { exact: true }).click()
   const material = 'Цвет или артикул ЛДСП'
   const original = await field(material).inputValue()
   await fill(material, 'Д'.repeat(180))
@@ -92,8 +92,7 @@ async function check(width) {
   await thickness.selectOption('3.2')
   assert.equal(await thickness.inputValue(), '16')
   await fill(material, original)
-  const edge = page.getByRole('combobox')
-  const allSides = page.locator('.cb-edge-grid button').filter({ hasText: 'Все стороны' })
+  const edge = page.getByLabel(/^Кромка · /)
   for (const [t, expected] of [
     ['8', ['', 'L']],
     ['25', ['', 'D']],
@@ -110,15 +109,13 @@ async function check(width) {
       ['Слева', 'left'],
     ]) {
       await page.locator('.cb-edge-grid button').filter({ hasText: side }).click()
-      assert.equal(await page.locator('.cb-side[aria-pressed=true]').count(), 1)
-      assert.equal(await page.locator('.cb-side.cb-' + key).getAttribute('aria-pressed'), 'true')
       assert.deepEqual(await supported(edge), expected, t + ' ' + side)
       for (const code of expected) {
         await edge.selectOption(code)
         assert.equal((await order()).edges[key], code)
       }
     }
-    await button('Деталь').click()
+    await button('Размеры').click()
     if (t === '3.2') {
       await fill('Цвет ДВПО', 'Белый')
       assert.equal(await thickness.inputValue(), '3.2')
@@ -137,26 +134,18 @@ async function check(width) {
   }
   await button('Кромка').click()
   await fill('Цвет кромки', '   ')
-  await page
-    .getByText(/Укажите цвет кромки/)
-    .first()
-    .waitFor()
+  await button(/Укажите цвет кромки/).waitFor()
   await fill('Цвет кромки', 'в тон')
-  await button('Деталь').click()
+  await button('Размеры').click()
   await fill('Ширина распила', 54)
   await button('Кромка').click()
   assert.deepEqual(await supported(edge), [''])
-  if (await allSides.isEnabled()) {
-    await allSides.click()
-    assert.deepEqual(await supported(edge), [''])
-  }
-  await button('Деталь').click()
+  assert(await button('Применить ко всем сторонам').isDisabled())
+  await button('Размеры').click()
   await fill('Ширина распила', 55)
   await button('Кромка').click()
-  await allSides.click()
-  assert.equal(await page.locator('.cb-side[aria-pressed=true]').count(), 4)
   assert.deepEqual(await supported(edge), ['', 'L', 'D'])
-  await button('Деталь').click()
+  await button('Размеры').click()
   await fill('Ширина распила', 398)
   const type = field('Диаметр × глубина, мм')
   for (const t of ['8', '16', '25', '32', '3.2']) {
@@ -178,28 +167,19 @@ async function check(width) {
         }
       }
     }
-    await button('Деталь').click()
+    await button('Размеры').click()
   }
   await button('Пример').click()
   await button('Полка с четырьмя отверстиями').click()
   await button('Отверстия').click()
-  const holes = (await order()).holes
-  assert.equal(await button(/^Отверстие \d+$/).count(), 4)
-  for (const [i, h] of holes.entries()) {
-    const row = button('Отверстие ' + (i + 1))
-    await row.click()
-    assert.equal(await row.getAttribute('aria-pressed'), 'true')
-    assert.equal(await field('От левого края').inputValue(), String(h.x))
-    assert.equal(await field('От верхнего края').inputValue(), String(h.y))
-    assert.equal(await type.inputValue(), h.diameter + 'x' + h.depth)
-    assert.equal(await button('Изменить отверстие ' + (i + 1)).getAttribute('aria-pressed'), 'true')
-    assert.equal(await page.locator('.cb-offset-x').innerText(), 'X ' + h.x)
-    assert.equal(await page.locator('.cb-offset-y').innerText(), 'Y ' + h.y)
+  const pick = field('Выбрать отверстие')
+  const holes = await supported(pick)
+  assert.equal(holes.length, 4)
+  for (const key of holes) {
+    await pick.selectOption(key)
+    assert.equal(await pick.inputValue(), key)
   }
-  await button('Изменить отверстие 1').click()
-  assert.equal(await button('Отверстие 1').getAttribute('aria-pressed'), 'true')
-  assert.equal(await field('От левого края').inputValue(), String(holes[0].x))
-  assert.equal(await field('От верхнего края').inputValue(), String(holes[0].y))
+  await pick.selectOption(holes[0])
   for (const [name, key, max] of [
     ['От левого края', 'x', 595.6],
     ['От верхнего края', 'y', 395.6],
