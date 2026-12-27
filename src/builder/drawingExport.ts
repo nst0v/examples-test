@@ -1,5 +1,5 @@
 import { finished, MAX_ID, MAX_QTY, stockLimits, validThickness, canBand } from './limits'
-import { checkDrills, holeBounds } from './drills'
+import { checkDrills, fixedOffset, holeBounds } from './drills'
 import { sides, type Concern, type Cut, type Hole } from './types'
 
 // All drawing coordinates are millimetres on landscape A4, independent of the screen DPI.
@@ -9,31 +9,70 @@ const invalid = () => new Error('Проверьте размеры и полож
 const line = (x: number, y: number, a: number, b: number) => `<path d="M${x} ${y}L${a} ${b}"/>`
 const label = (x: number, y: number, s: string, anchor = 'middle', size = 6.2) =>
   `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${size}" stroke="none" fill="black">${s}</text>`
-const tick = (x: number, y: number) => line(x - 1.3, y + 1.3, x + 1.3, y - 1.3)
+// Длина стрелки на бумаге. Первая вершина точно совпадает с выносной линией.
+const arrowLength = 4
+const arrowSlope = Math.tan((10 * Math.PI) / 180)
+function arrow(x: number, y: number, dx: number, dy = 0) {
+  const half = Math.abs(dx || dy) * arrowSlope
+  const a = dy ? half : 0
+  const b = dx ? half : 0
+  const points = [
+    [x, y],
+    [x + dx - a, y + dy - b],
+    [x + dx * 0.91, y + dy * 0.91],
+    [x + dx + a, y + dy + b],
+  ]
+  return `<polygon fill="black" stroke="none" points="${points.join(' ')}"/>`
+}
 const vertical = (x: number, y: number, body: string) =>
   `<g transform="translate(${x} ${y}) rotate(-90)">${body}</g>`
 
+const same = (a: number, b: number) => Math.abs(a - b) < 1e-7
+type Projection = [offset: number, extension: number, hole: Hole]
+
 // Draw the dimensions in one local coordinate system, rotated for the right edge.
 // The last clearance is already established by the overall dimension.
-function chain(entries: [number, number][], scale: number, run: number, flip: boolean, reverse: boolean) {
+function chain(
+  entries: Projection[],
+  scale: number,
+  run: number,
+  axis: 'x' | 'y',
+  reverse: boolean,
+  print?: Cut,
+) {
+  if (!entries.length) return ''
+  const flip = (axis === 'y') !== reverse
   // При фиксированной привязке от дальнего края ставим на чертеже
   // непосредственно этот размер, а не разность с округлённым габаритом.
-  if (reverse) {
-    entries = entries.map(([v, gap]) => [run / scale - v, gap])
-    flip = !flip
-  }
+  if (reverse) entries = entries.map(([v, gap, hole]) => [run / scale - v, gap, hole])
   const values = new Map<number, number>()
   for (const [offset, gap] of entries) values.set(offset, Math.min(values.get(offset) ?? Infinity, gap))
   const positions = [0, ...Array.from(values.keys()).sort((a, b) => a - b)]
-  if (!entries.length) return ''
   const far = positions[positions.length - 1] * scale
   const p = (v: number) => (flip ? run - v * scale : v * scale)
-  const elements = [line(p(0), 1, p(0), 16), tick(p(0), 14)]
+  const elements = [line(p(0), 1, p(0), 16)]
   const intervals: { a: number; b: number; count: number; delta: number }[] = []
   for (let i = 1; i < positions.length; i++) {
     const a = positions[i - 1],
       b = positions[i],
       delta = b - a
+    // П. 11 относится к напечатанным размерам, включая разности между
+    // проекциями. Исключения для торца не распространяются на всю ось.
+    if (print && !same(delta, Math.round(delta))) {
+      if (i > 1)
+        throw new Error(
+          `Между осями по ${axis === 'x' ? 'длине' : 'ширине'} ${fmt(delta)} мм. ` +
+            'Для эскиза нужно целое число миллиметров. Проверьте привязки отверстий к торцам.',
+        )
+      const side = axis === 'x' ? (reverse ? 'right' : 'left') : reverse ? 'bottom' : 'top'
+      const special = entries.some(([v, , hole]) => same(v, delta) && fixedOffset(print, hole, side, delta))
+      if (print.edges[side] !== 'L' && !special) {
+        const from = { left: 'слева', right: 'справа', top: 'сверху', bottom: 'снизу' }
+        throw new Error(
+          `Отступ ${from[side]} ${fmt(delta)} мм. Для этого отверстия дробный отступ допустим только от торца с кромкой L.`,
+        )
+      }
+    }
     if (delta * scale < 0.7) throw crowded()
     const offset = p(b)
     elements.push(line(offset, -(values.get(b) ?? 0), offset, 16))
@@ -43,35 +82,57 @@ function chain(entries: [number, number][], scale: number, run: number, flip: bo
       prev.b = b
     } else intervals.push({ a, b, count: 1, delta })
   }
-  let start = -3,
-    end = far + 3
   const spans = intervals.map(({ a, b, count, delta }) => {
     const text = count > 1 ? `${count} × ${fmt(delta)}` : fmt(delta)
     return {
       start: a * scale,
       end: b * scale,
+      step: delta * scale,
       text,
       half: text.length * 1.93 + (text.includes(',') ? 0.3 : 1),
     }
   })
-  // Move short labels beyond a terminal tick. Never reduce font size to fit.
+  // На коротком участке стрелки ставим снаружи. На общей выносной
+  // одну и ту же стрелку рисуем только раз, в том числе при смене базы.
+  const orient = (x: number) => (flip ? run - x : x)
+  const pairSpace = 2 * arrowLength + 1
+  let start = 0,
+    end = far
+  for (let i = 0; i <= spans.length; i++) {
+    const before = spans[i - 1]
+    const after = spans[i]
+    const tip = orient(after?.start ?? far)
+    const head = (dx: number) => elements.push(arrow(tip, 14, flip ? -dx : dx))
+    if (before?.step >= pairSpace) head(-arrowLength)
+    if (after?.step >= pairSpace) head(arrowLength)
+    if (before?.step >= pairSpace || after?.step >= pairSpace) continue
+    // Между двумя короткими участками выбираем больший и оставляем
+    // место для встречной стрелки. На концах места снаружи достаточно.
+    const left = before?.step ?? Infinity
+    const right = after?.step ?? Infinity
+    const length = Math.min(arrowLength, Math.max(left, right) * 0.44)
+    head(left > right ? -length : length)
+    if (!before) start = -arrowLength - 2
+    if (!after) end = far + arrowLength + 2
+  }
+  // Move short labels beyond a terminal arrow. Never reduce font size to fit.
   let occupied = -22
   for (const [i, s] of spans.entries()) {
     let mid = (s.start + s.end) / 2
     if (s.end - s.start < s.half * 2) {
       if (i === 0) {
         mid = -s.half - 1
-        start = mid - s.half
+        start = Math.min(start, mid - s.half)
       } else if (i === spans.length - 1) {
         mid = s.end + s.half + 1
-        end = mid + s.half
+        end = Math.max(end, mid + s.half)
       }
     }
     if (mid - s.half < occupied || mid + s.half > run + 21) throw crowded()
     occupied = mid + s.half
-    elements.push(tick(p(s.end / scale), 14), label(flip ? run - mid : mid, 21, s.text))
+    elements.push(label(orient(mid), 21, s.text))
   }
-  elements.push(line(flip ? run - start : start, 14, flip ? run - end : end, 14))
+  elements.push(line(orient(start), 14, orient(end), 14))
   return elements.join('')
 }
 
@@ -100,7 +161,7 @@ function drillCode(h: Hole) {
   return 'АБВГДЕЖЗИКЛМ'[n]
 }
 
-export function drawingSvg(p: Cut): string {
+function buildDrawing(p: Cut, strict: boolean): string {
   const sheet = stockLimits(p)
   if (
     ![p.id, p.qty, p.b, p.c].every((n) => Number.isSafeInteger(n) && n > 0) ||
@@ -118,7 +179,7 @@ export function drawingSvg(p: Cut): string {
   const actual = finished(p)
   const { b, c } = actual
   const issues: Concern[] = []
-  checkDrills(p, issues)
+  checkDrills(p, issues, strict ? 'order' : 'preview')
   const error = issues.find((item) => item.level === 'error')
   if (error) throw new Error(invalid().message + ' ' + error.detail)
   let reverseX = false,
@@ -127,13 +188,7 @@ export function drawingSvg(p: Cut): string {
     const { min, max } = holeBounds(p, h, axis)
     const n = h[axis]
     if (n < min - 1e-7 || n > max + 1e-7) throw invalid()
-    const far = (axis === 'x' ? b : c) - n
-    const fixed =
-      h.kind === 'face' &&
-      ((h.diameter === 35 && (Math.abs(far - 22.5) < 1e-7 || Math.abs(far - 22) < 1e-7)) ||
-        (h.diameter === 20 && Math.abs(far - 9.5) < 1e-7) ||
-        (h.diameter === 15 && Math.abs(far - 34) < 1e-7))
-    return fixed || ([5, 8, 15, 20].includes(h.diameter) && Math.abs(far - 8.5) < 1e-7)
+    return fixedOffset(p, h, axis === 'x' ? 'right' : 'bottom', (axis === 'x' ? b : c) - n)
   }
   const groups = new Map<string, Hole[]>()
   for (const h of p.holes) {
@@ -175,13 +230,13 @@ export function drawingSvg(p: Cut): string {
     line(9, 19, 288, 19),
     `<g transform="translate(${originX} ${originY})">`,
     `<rect width="${w}" height="${height}" stroke-width=".64"/>`,
-    line(-2, -13, w + 2, -13),
-    tick(0, -13),
-    tick(w, -13),
+    line(0, -13, w, -13),
+    arrow(0, -13, arrowLength),
+    arrow(w, -13, -arrowLength),
     label(w / 2, -15, fmt(Math.round(b))),
-    line(-13, -2, -13, height + 2),
-    tick(-13, 0),
-    tick(-13, height),
+    line(-13, 0, -13, height),
+    arrow(-13, 0, 0, arrowLength),
+    arrow(-13, height, 0, -arrowLength),
     vertical(-15, height / 2, label(0, 0, fmt(Math.round(c)))),
   ]
   for (const x of [0, w]) out.push(line(x, -1, x, -15))
@@ -190,16 +245,16 @@ export function drawingSvg(p: Cut): string {
   if (edge.top) out.push(label(w / 2, -4, edge.top))
   if (edge.left) out.push(vertical(-4, height / 2, label(0, 0, edge.left)))
 
-  const xx: [number, number][] = [],
-    yy: [number, number][] = []
+  const xx: Projection[] = [],
+    yy: Projection[] = []
   const marks: { x: number; y: number; r: number; letter: string }[] = []
   for (const h of p.holes) {
     const face = h.kind === 'face',
       hor = h.kind === 'top' || h.kind === 'bottom'
     const x = h.kind === 'left' ? 0 : h.kind === 'right' ? w : h.x * sx
     const y = h.kind === 'top' ? 0 : h.kind === 'bottom' ? height : h.y * sy
-    if (face || hor) xx.push([h.x, height - y])
-    if (face || !hor) yy.push([h.y, w - x])
+    if (face || hor) xx.push([h.x, height - y, h])
+    if (face || !hor) yy.push([h.y, w - x, h])
     const r = Math.max(0.65, (h.diameter * scale) / 2)
     if (face) {
       out.push(
@@ -280,9 +335,10 @@ export function drawingSvg(p: Cut): string {
     placed.push(candidate)
     out.push(label(candidate.x, candidate.y + 2, mark.letter))
   }
+  const print = strict ? p : undefined
   out.push(
-    `<g transform="translate(0 ${height})">${chain(xx, sx, w, false, reverseX)}</g>`,
-    vertical(w, height, chain(yy, sy, height, true, reverseY)),
+    `<g transform="translate(0 ${height})">${chain(xx, sx, w, 'x', reverseX, print)}</g>`,
+    vertical(w, height, chain(yy, sy, height, 'y', reverseY, print)),
     '</g>',
   )
   const noteY = 192 - rows * 10
@@ -296,8 +352,23 @@ export function drawingSvg(p: Cut): string {
   return out.join('')
 }
 
+// Предпросмотр сохраняет исходные значения для разбора ошибки.
+export function drawingSvg(p: Cut): string {
+  return buildDrawing(p, false)
+}
+
+// Проверяем тот же лист, что уйдёт в JPEG, до формирования файлов заказа.
+export function drawingProblem(p: Cut): string | undefined {
+  if (!p.holes.length) return
+  try {
+    buildDrawing(p, true)
+  } catch (error) {
+    return error instanceof Error ? error.message : 'Не удалось подготовить эскиз.'
+  }
+}
+
 export async function drawingJpeg(p: Cut): Promise<Blob> {
-  const svg = drawingSvg(p)
+  const svg = buildDrawing(p, true)
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }))
   try {
     const img = new Image()

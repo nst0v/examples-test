@@ -20,7 +20,50 @@ const sample: Cut = {
   note: '',
 }
 
+function arrows(svg: string) {
+  return Array.from(svg.matchAll(/<polygon fill="black" stroke="none" points="([^"]+)"/g), ([, points]) => {
+    const [x, y, a, b, , , c, d] = points.split(/[ ,]/).map(Number)
+    const angle = 2 * Math.atan2(Math.hypot(a - c, b - d), Math.hypot(a + c - 2 * x, b + d - 2 * y))
+    expect((angle * 180) / Math.PI).toBeCloseTo(20)
+    return { x, y, baseX: (a + c) / 2, baseY: (b + d) / 2 }
+  })
+}
+
 describe('Чертёж для сверки на A4', () => {
+  it('ставит вершины габаритных стрелок на выносных линиях', () => {
+    const svg = drawingSvg(sample)
+    const [, width, height] = svg.match(/<rect width="([.\d]+)" height="([.\d]+)" stroke-width="\.64"/)!
+    const [left, right, top, bottom] = arrows(svg)
+    expect([left.x, right.x, top.y, bottom.y]).toEqual([0, Number(width), 0, Number(height)])
+    expect(left.baseX).toBeGreaterThan(left.x)
+    expect(right.baseX).toBeLessThan(right.x)
+    expect(top.baseY).toBeGreaterThan(top.y)
+    expect(bottom.baseY).toBeLessThan(bottom.y)
+  })
+  it('выносит стрелки короткого отступа наружу при отсчёте от каждого из четырёх торцов', () => {
+    for (const reverse of [false, true]) {
+      const x = reverse ? 749.6 - 8.5 : 8.5
+      const y = reverse ? 429.6 - 8.5 : 8.5
+      const svg = drawingSvg({ ...sample, holes: [{ ...sample.holes[0], x, y }] })
+      const heads = arrows(svg).slice(4)
+      expect(heads).toHaveLength(4)
+      for (const [a, b] of [heads.slice(0, 2), heads.slice(2)]) {
+        expect((a.baseX - a.x) * (b.x - a.x)).toBeLessThan(0)
+        expect((b.baseX - b.x) * (a.x - b.x)).toBeLessThan(0)
+      }
+    }
+  })
+  it('сохраняет зазор между стрелками соседних коротких размеров', () => {
+    const holes = [10, 18, 30].map((x, i) => ({ ...sample.holes[0], key: String(i), x, y: 44 + i * 80 }))
+    const heads = arrows(drawingSvg({ ...sample, holes })).slice(4, 8)
+    expect(new Set(heads.map((h) => h.x)).size).toBe(4)
+    for (let i = 1; i < heads.length; i++) {
+      const a = heads[i - 1],
+        b = heads[i]
+      expect(Math.max(a.x, a.baseX)).toBeLessThan(Math.min(b.x, b.baseX))
+    }
+  })
+
   it('показывает габариты после кромления, четыре торца, осевые привязки и количество', () => {
     const svg = drawingSvg(sample)
     expect(svg).toContain('width="297mm" height="210mm"')

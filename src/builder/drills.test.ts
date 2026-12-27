@@ -108,25 +108,58 @@ describe('Допуски и привязки', () => {
     const p = { ...root, edges: { ...bare, left: 'D', right: 'D', top: 'L' } as Cut['edges'] }
     expect(holeBounds(p, bore, 'x')).toEqual({ min: 4, max: 597.6 })
     expect(holeBounds(p, bore, 'y')).toEqual({ min: 4, max: 396.4 })
-    expect(errors({ x: 597.6 }, p)).toHaveLength(0)
+    expect(errors({ x: 597.6 }, p)[0]).toMatchObject({ side: 'right', title: 'Проверьте отступ справа' })
     expect(errors({ x: 597.61 }, p)[0].side).toBe('right')
     expect(errors({ y: 396.41 }, p)[0].side).toBe('bottom')
     expect(errors({ x: 3.99 }, p)[0].side).toBe('left')
-    expect(errors({ x: 4, y: 4 }, p)).toEqual([])
+    expect(errors({ x: 4, y: 4 }, p).map((e) => e.side)).toEqual(['top', 'left'])
+    expect(errors({ x: 4, y: 4 })).toEqual([])
   })
-  it('отделяет 8,5 мм и 10 мм от геометрических ошибок, сохраняет особые дробные размеры', () => {
+  it('блокирует нарушения минимумов 8,5 мм и 10 мм, сохраняет особые дробные размеры', () => {
     for (const left of ['L', 'D', 'V'] as const) {
       const part = { thickness: left === 'V' ? 32 : 16, edges: { ...bare, left } }
       const x = left === 'V' ? 10 : 8.5
       expect(concerns({ x }, part)).toEqual([])
-      expect(concerns({ x: x - 0.01 }, part)[0]).toMatchObject({ level: 'ask', side: 'left' })
+      expect(concerns({ x: x - 0.01 }, part)[0]).toMatchObject({ level: 'error', side: 'left' })
     }
     expect(concerns({ x: 14.2 })[0]).toMatchObject({
-      level: 'ask',
+      level: 'error',
       title: expect.stringContaining('дробный'),
     })
     expect(concerns({ x: 14.2 }, { edges: { ...bare, left: 'L' } })).toEqual([])
+    expect(errors({ x: 14.2 }, { edges: { ...bare, right: 'L' } })[0].side).toBe('left')
     expect(concerns({ x: 593.1 }, { edges: { ...bare, left: 'D', right: 'D' } })).toEqual([])
+  })
+  it('допускает 8,5 мм только от подтверждённой кромки L или D на соответствующем торце', () => {
+    for (const [side, axis, distance] of [
+      ['left', 'x', 8.5],
+      ['right', 'x', 591.5],
+      ['top', 'y', 8.5],
+      ['bottom', 'y', 391.5],
+    ] as const) {
+      expect(errors({ [axis]: distance })[0]).toMatchObject({
+        title: 'Сверьте дробный отступ',
+        detail: expect.stringContaining('без кромки'),
+        side,
+      })
+      for (const [code, thickness] of [
+        ['L', 0.4],
+        ['D', 0.8],
+      ] as const) {
+        const edges = { ...bare, [side]: code }
+        const point = { [axis]: distance + (side === 'right' || side === 'bottom' ? thickness : 0) }
+        expect(concerns(point, { edges })).toEqual([])
+        expect(errors(point, { edges, edgeConfirmed: false })[0].title).toBe('Сверьте дробный отступ')
+      }
+    }
+    expect(errors({ x: 8.5 }, { edges: { ...bare, right: 'D' } })[0].side).toBe('left')
+    expect(errors({ y: 8.5 }, { edges: { ...bare, bottom: 'L' } })[0].side).toBe('top')
+  })
+  it('применяет то же правило к отступам торцевых отверстий и целому шагу после 8,5', () => {
+    const first = { kind: 'left', depth: 24, y: 8.5 } as const
+    const next = { ...first, y: 40.5 }
+    expect(errors(first, { edges: { ...bare, left: 'D' } }, next)).toHaveLength(2)
+    expect(concerns(first, { edges: { ...bare, top: 'D' } }, next)).toEqual([])
   })
   it('у Ø20 × 13 разрешает строго одно открытие 0,5 мм с обязательным согласованием', () => {
     const ex = { ...bore, diameter: 20 }
@@ -150,7 +183,10 @@ describe('Допуски и привязки', () => {
     for (const depth of [24, 34]) {
       const end = { kind: 'right' as const, depth }
       expect(errors({ diameter: 15, x: 566 }, {}, end)).toEqual([])
-      expect(errors({ diameter: 15, x: 34 }, {}, end)[0].side).toBe('right')
+      expect(concerns({ diameter: 15, x: 34 }, {}, end)[0]).toMatchObject({
+        side: 'right',
+        level: depth === 24 ? 'ask' : 'error',
+      })
       expect(errors({ diameter: 15, x: 566.01 }, {}, end)[0].side).toBe('right')
     }
   })

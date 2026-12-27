@@ -1,8 +1,10 @@
 import { sides, type Concern, type Cut } from './types'
 import { availableEdges, isFibre, MAX_ID, MAX_QTY, narrow, stockLimits, validThickness } from './limits'
 import { checkDrills } from './drills'
+import { drawingProblem } from './drawingExport'
 import { decorProblem } from './decor'
 import { textProblem } from './fields'
+import { operations } from './operations'
 import { sideTitle } from './base'
 
 export { edgeMm, finished } from './limits'
@@ -45,7 +47,18 @@ function checkStock(p: Cut, all: Cut[], out: Concern[]) {
       title: 'Уточните данные бланка',
       detail: p.source.unsupported,
     })
-  if (/мдф|mdf|фанера|хдф|hdf|^(?:стекло|зеркало|металл)$/iu.test(p.decor.trim())) {
+  // An older Excel import may already have stored a work instruction as
+  // the decor. The original material cannot be reconstructed from that text.
+  const misplaced = operations(p.decor)
+  if (misplaced.shape || misplaced.drill) {
+    out.push({
+      level: 'error',
+      field: 'material',
+      title: 'Вместо материала указаны работы',
+      detail:
+        'Перенесите описание работ в примечание и выберите материал. Если загружали Excel, откройте исходный бланк заново.',
+    })
+  } else if (/мдф|mdf|фанера|хдф|hdf|^(?:стекло|зеркало|металл)$/iu.test(p.decor.trim())) {
     out.push({
       level: 'ask',
       field: 'material',
@@ -56,16 +69,32 @@ function checkStock(p: Cut, all: Cut[], out: Concern[]) {
     const problem = decorProblem(p.decor, p.thickness)
     if (problem) out.push({ level: 'ask', field: 'material', title: 'Уточните декор', detail: problem })
   }
-  if (
-    /(?:^|\s)(?:[rр]\s*\d|радиус|скос|фрезеров|вырез|паз(?:\s|$)|под углом|наклонный рез|скруглен|криволин|закруглен)/iu.test(
-      p.note,
-    )
+  const work = operations(p.note)
+  if (work.uncertain)
+    out.push({
+      level: 'ask',
+      field: 'note',
+      title: 'Уточните размер в примечании',
+      detail:
+        'Рядом с числом стоит вопросительный знак. Сверьте размер с исходным эскизом и исправьте примечание.',
+    })
+  if (work.shape) {
+    out.push({
+      level: 'ask',
+      field: 'note',
+      title: 'Проверьте дополнительные работы',
+      detail: 'Приложите отдельный эскиз. Конструктор рисует только прямоугольную заготовку и сверление.',
+    })
+  } else if (
+    (work.drill || /^(?:по )?эскиз[у]?$/iu.test(p.note.trim())) &&
+    !p.holes.length &&
+    !p.needsSketch
   ) {
     out.push({
       level: 'ask',
-      field: 'number',
-      title: 'Проверьте дополнительные работы',
-      detail: 'Приложите отдельный эскиз. Конструктор рисует только прямоугольную заготовку и сверление.',
+      field: 'holes',
+      title: 'Нужен эскиз',
+      detail: 'Примечание требует эскиз. Добавьте отверстия или уточните, какие работы нужны.',
     })
   }
 }
@@ -122,5 +151,9 @@ export function validate(part: Cut, all: Cut[]): Concern[] {
   checkStock(part, all, out)
   checkEdges(part, out)
   checkDrills(part, out)
+  if (part.edgeConfirmed && part.holes.length && !out.some((a) => a.level === 'error')) {
+    const detail = drawingProblem(part)
+    if (detail) out.push({ level: 'error', field: 'holes', title: 'Проверьте размеры на эскизе', detail })
+  }
   return out.sort((a, b) => Number(a.level === 'ask') - Number(b.level === 'ask'))
 }

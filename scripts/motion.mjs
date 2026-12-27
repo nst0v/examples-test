@@ -9,6 +9,44 @@ const server = await createServer({
 })
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
 
+async function checkAccordion(page, from, to, reduced) {
+  const frames = await page.evaluate(
+    async ([from, to]) => {
+      const closing = document.getElementById('step-' + from)
+      const opening = document.getElementById('step-' + to)
+      const action = document.querySelector('.step-action button')
+      const measure = () => ({
+        closing: closing.getBoundingClientRect().height,
+        opening: opening.getBoundingClientRect().height,
+        top: action.getBoundingClientRect().top,
+      })
+      const start = measure()
+      document.querySelector(`.step-trigger[aria-controls="step-${to}"]`).click()
+      await new Promise(requestAnimationFrame)
+      const animations = [closing, opening].flatMap((el) => el.getAnimations())
+      // Sample the same instant in both panels, including on slow CI runners.
+      for (const a of animations) {
+        a.pause()
+        a.currentTime = a.effect.getTiming().duration * 0.5
+      }
+      const middle = measure()
+      const inert = closing.inert && !opening.inert
+      animations.forEach((a) => a.finish())
+      await new Promise(requestAnimationFrame)
+      return { start, middle, end: measure(), inert, count: animations.length }
+    },
+    [from, to],
+  )
+  const { start, middle, end, inert, count } = frames
+  assert(start.closing > 0 && start.opening === 0 && end.closing === 0 && end.opening > 0)
+  assert.equal(middle.top, start.top, 'Кнопка сместилась во время перехода')
+  assert.equal(end.top, start.top, 'Кнопка сместилась после перехода')
+  if (reduced) return assert.equal(count, 0, 'Переход не отключён при уменьшении движения')
+  assert(inert, 'Сворачиваемая форма не должна принимать ввод')
+  assert(middle.closing > 0 && middle.closing < start.closing, 'Шаг свернулся скачком')
+  assert(middle.opening > 0 && middle.opening < end.opening, 'Шаг раскрылся скачком')
+}
+
 async function exercise(width, height) {
   const page = await browser.newPage({
     viewport: { width, height },
@@ -20,6 +58,7 @@ async function exercise(width, height) {
   await page.goto(server.resolvedUrls.local[0])
   const box = page.locator('.cb-box')
   const board = page.locator('.cb-board')
+  const step = (id) => page.locator(`.step-trigger[aria-controls="step-${id}"]`)
   const field = page.getByLabel('Ширина распила', { exact: true })
   async function change(value) {
     await field.fill(String(value))
@@ -60,6 +99,9 @@ async function exercise(width, height) {
   await box.evaluate((el) => {
     const observer = new MutationObserver(() => {
       for (const transition of el.getAnimations()) {
+        // Adding a new centre can also change the farthest visible Y. Leave
+        // that independent transition running when testing the placement.
+        if (transition.transitionProperty !== '--cb-c') continue
         transition.pause()
         transition.currentTime = transition.effect.getTiming().duration * 0.3
       }
@@ -73,10 +115,14 @@ async function exercise(width, height) {
   assert.equal(await sample(), 221.6)
   await change(752)
   assert((await sample()) < 753.6)
-  await page.getByRole('button', { name: 'Отверстия', exact: true }).click()
+  await step('holes').click()
   await page.getByRole('button', { name: 'Добавить отверстие', exact: true }).click()
+  assert.equal(await box.getAttribute('data-placing'), 'true')
   assert.equal(await sample(), 753.6)
   await board.click()
+  assert.equal(await box.getAttribute('data-placing'), null)
+  assert.equal(await page.locator('.hole-row button[aria-pressed]').count(), 5)
+  assert.equal(await box.locator('.cb-bore.cb-selected .cb-index').textContent(), '5')
   for (const [label, expected] of [
     ['От левого края', 300],
     ['От верхнего края', 377],
@@ -84,11 +130,15 @@ async function exercise(width, height) {
     const value = await page.getByLabel(label, { exact: true }).inputValue()
     assert(Math.abs(Number(value.replace(',', '.')) - expected) < 4, 'Ошибка координаты клика')
   }
+  await box.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Размеры', exact: true }).click()
+  await step('size').click()
   await change(398)
   assert.equal(await sample(), 399.6)
   assert.equal(await box.evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
+  await checkAccordion(page, 'size', 'edge', true)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await checkAccordion(page, 'edge', 'size', false)
   await page.close()
 }
 
@@ -100,7 +150,9 @@ try {
     [320, 700],
   ])
     await exercise(w, h)
-  console.log('Движение детали, масштаб, штриховка, точка сверления и ограничение анимации проверены.')
+  console.log(
+    'Движение детали, масштаб, штриховка, точка сверления, аккордеон и ограничение анимации проверены.',
+  )
 } finally {
   await browser.close()
   await server.close()

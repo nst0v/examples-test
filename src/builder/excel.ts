@@ -1,6 +1,9 @@
 import { read, utils, write, type WorkSheet } from 'xlsx'
 import type { Customer, Cut, Edge } from './types'
 import { needsDrawing } from './base'
+import { palette, tones } from './decorPalette'
+import samples from './decorSamples.json'
+import { operations } from './operations'
 import { MAX_ID, MAX_QTY, MAX_TEXT, isFibre, stockLimits, validThickness } from './limits'
 
 const first = 11
@@ -11,9 +14,26 @@ const text = (value: unknown) =>
     .trim()
     .normalize('NFC')
 const normalize = (value: unknown) => text(value).toLowerCase().replace(/\s+/gu, ' ')
+const materialName = (s: string) => normalize(s).replaceAll('ё', 'е')
+const materialNames = new Set([
+  ...tones.map(([name]) => materialName(name)),
+  ...Object.values(samples).map(([name]) => materialName(String(name))),
+  ...palette.flatMap(({ name }) => [materialName(name), materialName(name.split(' ')[0])]),
+])
+
+// G10 and standalone headings declare a material. In an occupied part row G
+// can also be a request for work, so don't silently replace an inherited decor.
+function materialLabel(value: string) {
+  const label = materialName(value)
+  if (isFibre({ decor: label }) || /^(?:л?дсп|л?мдф|mdf|хдф|hdf|фанера)(?:\s|$)/u.test(label)) return true
+  const name = label.replace(
+    /(?:^|\s)(?:a?[uwf]|[hн])\s*\d{3,5}(?:\s*[-/]?\s*(?:st\s*\d+|sm))?(?: влагостойкий)?$/u,
+    '',
+  )
+  return !name || materialNames.has(name)
+}
+
 const instruction = /^(?:\d+\)|из конечных|толщину кромки|поясняем|кромка v\s*[-–—]|[ldv]{1,2}\s*[-–—])/i
-const operation =
-  /^(?:эскиз|по эскизу|[rр]\s*\d|радиус|присадк|фрезеровк|петл|\d+\s+петл|скос|паз(?:\s|$)|наклонный рез|вырез)/iu
 const noEdge = /^(?:нет|[-–—])$/iu
 const maxSheetRows = 256
 
@@ -170,8 +190,9 @@ function readRemark(value: string, address: string) {
     invalid(address, 'Проверьте обозначения четырёх сторон кромления.')
   const rest = sides ? body.slice(sides[0].length) : body
   const isNote = /^примечание\s*·/iu.test(rest)
-  const needsSketch = sketch.test(value) || (!isNote && operation.test(rest))
-  const isOperation = needsSketch || !!sides || isNote || /^в тон(?:\s|$)/iu.test(rest)
+  const work = operations(rest)
+  const needsSketch = sketch.test(value) || (!isNote && (work.drill || /^(?:эскиз|по эскизу)/iu.test(rest)))
+  const isOperation = needsSketch || work.mentioned || !!sides || isNote || /^в тон(?:\s|$)/iu.test(rest)
   const note = isOperation ? rest.replace(/^примечание\s*·\s*/iu, '') : ''
   return { needsSketch, isOperation, sides, note }
 }
@@ -208,8 +229,18 @@ export function parseBook(bytes: Uint8Array, name: string, metadata?: { pack?: b
       if (!isInstruction) startGroup(short(g, 'G' + row))
       continue
     }
-    if (!isInstruction && g && !remark.isOperation && normalize(decor) !== normalize(g))
-      startGroup(short(g, 'G' + row))
+    const problems: string[] = []
+    if (!isInstruction && g && !remark.isOperation && normalize(decor) !== normalize(g)) {
+      if (!decor || materialLabel(g)) startGroup(short(g, 'G' + row))
+      else {
+        remark.note = g
+        problems.push(
+          'Текст из G' +
+            row +
+            ' сохранён в примечании. Если это новый декор, укажите его в материале и проверьте следующие строки.',
+        )
+      }
+    }
     if (e) thickness = readThickness(e, decor, 'E' + row)
     if (h) edgeColor = short(h, 'H' + row)
     const along = edgePair(i, 'I' + row)
@@ -222,7 +253,6 @@ export function parseBook(bytes: Uint8Array, name: string, metadata?: { pack?: b
       edges = { top, bottom, left, right }
     }
     const assumed = !remark.sides && (along.assumed || across.assumed)
-    const problems: string[] = []
     if (/мдф|mdf|фанера|стекло|зеркало|^металл$|хдф|hdf/iu.test(decor))
       problems.push('Проверьте материал. Конструктор рассчитан на ЛДСП и оргалит.')
     if (f) problems.push('Проверьте сложность в F' + row + '. Значение не переносится в новый бланк.')
@@ -373,6 +403,12 @@ function serialize({ rows, parts }: Page): Uint8Array {
   return new Uint8Array(write(book, { bookType: 'biff8', type: 'array', cellStyles: true }))
 }
 
+const bookName = (i: number) => 'Распил — часть ' + (i + 1) + '.xls'
+
+export function bookNames(parts: Cut[]) {
+  return paginate(parts, { name: '', phone: '', email: '', pack: false }).map((_, i) => bookName(i))
+}
+
 /** New BIFF8 files. Never copy unknown formulas, VBA streams or contacts from an input workbook. */
 export function writeBooks(parts: Cut[], customer: Customer): { name: string; bytes: Uint8Array }[] {
   if (!parts.length) throw new Error('Добавьте хотя бы одну деталь.')
@@ -394,7 +430,7 @@ export function writeBooks(parts: Cut[], customer: Customer): { name: string; by
     for (const value of [p.decor, p.edgeColor, p.note]) short(value, address)
   }
   return paginate(parts, customer).map((page, i) => ({
-    name: 'Распил — часть ' + (i + 1) + '.xls',
+    name: bookName(i),
     bytes: serialize(page),
   }))
 }

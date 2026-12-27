@@ -5,12 +5,25 @@ import { MAX_TEXT } from './limits'
 
 type NumProps = Bounds & {
   title: string
+  label?: string
   value: number
   edit: (n: number) => void
+  externalProblem?: boolean
   unit?: string
   problem?: string
 }
-export function Num({ title, value, edit, unit = 'мм', min, max, decimal = false, problem = '' }: NumProps) {
+export function Num({
+  title,
+  label,
+  value,
+  edit,
+  externalProblem = false,
+  unit = 'мм',
+  min,
+  max,
+  decimal = false,
+  problem = '',
+}: NumProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const [warning, warn] = useState('')
   const timer = useRef<number | undefined>(undefined)
@@ -58,7 +71,7 @@ export function Num({ title, value, edit, unit = 'мм', min, max, decimal = fal
   }
   return (
     <label className="cb-field">
-      <span>{title}</span>
+      <span>{label ?? title}</span>
       <div className={'cb-input' + (error ? ' invalid' : '')}>
         <input
           aria-label={title}
@@ -68,12 +81,11 @@ export function Num({ title, value, edit, unit = 'мм', min, max, decimal = fal
           inputMode={decimal ? 'decimal' : 'numeric'}
           value={draft ?? (value ? fmt(value) : '')}
           placeholder="—"
-          onFocus={(e) => {
+          onFocus={() => {
             window.clearTimeout(expiry.current)
             rejected.current = false
             initial.current = value
             warn('')
-            e.target.select()
           }}
           onPointerDown={() => {
             rejected.current = false
@@ -154,7 +166,11 @@ export function Num({ title, value, edit, unit = 'мм', min, max, decimal = fal
         />
         <small>{unit}</small>
       </div>
-      <small id={id} role={error ? 'alert' : undefined} className={error ? 'field-error' : 'sr-only'}>
+      <small
+        id={id}
+        role={error ? 'alert' : undefined}
+        className={error && (!externalProblem || !problem || warning) ? 'field-error' : 'sr-only'}
+      >
         {error || 'От ' + fmt(min) + ' до ' + fmt(max) + ' ' + unit}
       </small>
     </label>
@@ -169,7 +185,6 @@ type TextProps = {
   len?: number
   problem?: string
   mode?: HTMLAttributes<HTMLInputElement>['inputMode']
-  list?: string
 }
 export function Text({
   title,
@@ -179,7 +194,6 @@ export function Text({
   len = MAX_TEXT,
   problem = '',
   mode = 'text',
-  list,
 }: TextProps) {
   const [warning, warn] = useState('')
   const id = useId()
@@ -191,7 +205,6 @@ export function Text({
         aria-label={title}
         type="text"
         inputMode={mode}
-        list={list}
         value={value}
         aria-invalid={!!message}
         aria-describedby={message ? id : undefined}

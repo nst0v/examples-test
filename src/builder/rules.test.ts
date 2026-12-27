@@ -84,7 +84,7 @@ describe('Присадка', () => {
     const p = part({ id: 7, holes, edges: banded })
     expect(finished(p)).toEqual({ b: 749.6, c: 327.6 })
     const errors = check(p).filter((x) => x.level === 'error')
-    expect(errors.map((x) => x.hole)).toEqual(['8-407', '742-407'])
+    expect(errors.map((x) => x.hole)).toEqual(['8-407', '742-407', '8-23', '742-23'])
     expect(errors[0]).toMatchObject({ detail: expect.stringContaining('79,4'), side: 'bottom' })
     const partial = check({ ...p, c: 406 })
     expect(partial[0]).toMatchObject({
@@ -92,7 +92,8 @@ describe('Присадка', () => {
       detail: expect.stringContaining('3,4'),
     })
     const trial = check({ ...p, c: 428 })
-    expect(trial.every((x) => x.level === 'ask')).toBe(true)
+    expect(trial).toHaveLength(4)
+    expect(trial.every((x) => x.level === 'error' && x.title.startsWith('Проверьте отступ'))).toBe(true)
     expect(trial.some((x) => x.side === 'right')).toBe(true)
     expect(p.c).toBe(326)
   })
@@ -102,7 +103,12 @@ describe('Присадка', () => {
     const result = check({ ...p, holes: [...rows(8), ...rows(242)] })
     expect(result.map((r) => r.side)).toEqual(['left', 'left', 'right', 'right'])
     expect(result[0].detail).toContain('8,5')
-    expect(check({ ...p, holes: [...rows(8.5), ...rows(241.1)] })).toEqual([])
+    // Both offsets meet the minimum, but 241.1 − 8.5 leaves a fractional chain.
+    expect(check({ ...p, holes: [...rows(8.5), ...rows(241.1)] })[0]).toMatchObject({
+      level: 'error',
+      detail: expect.stringContaining('232,6'),
+    })
+    expect(check({ ...p, holes: [...rows(8.5), ...rows(240.5)] })).toEqual([])
     expect(check({ holes: rows(8) })).toEqual([])
   })
   it('учитывает радиус по обеим осям, включая отверстия под петли', () => {

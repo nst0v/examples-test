@@ -1,0 +1,608 @@
+.cb-canvas,
+.cb-empty {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  font-variant-numeric: tabular-nums;
+}
+.cb-canvas {
+  --cb-gap: clamp(48px, 6vh, 60px);
+  --cb-near: calc(var(--cb-gap) / 2);
+  --cb-guide: #27302d;
+  --cb-extension: #626c67;
+  --cb-arrow: 17px;
+  --cb-measure-ink: var(--ink);
+  --cb-small: var(--small);
+  --cb-dim: var(--heading);
+  inset: calc(var(--cb-gap) + 28px) 28px 22px calc(var(--cb-gap) + 28px);
+  container-type: size;
+  isolation: isolate;
+}
+.cb-empty {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  color: var(--muted);
+}
+.cb-ghost {
+  width: 140px;
+  height: 88px;
+  border: 1px dashed currentColor;
+  display: grid;
+  place-items: center;
+}
+.cb-ghost span,
+.cb-ghost span::before {
+  width: 24px;
+  height: 1px;
+  background: currentColor;
+}
+.cb-ghost span::before {
+  content: '';
+  display: block;
+  transform: rotate(90deg);
+}
+
+.cb-box {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  container-type: size;
+  --cb-text: #242a27;
+}
+.cb-box[data-sample='coal'],
+.cb-box[data-sample='walnut'] {
+  --cb-text: #fff;
+}
+.cb-board,
+.cb-overflow {
+  position: absolute;
+  inset: 0;
+}
+.cb-board {
+  background: #e8e7e1 center / 100% 100% no-repeat;
+  touch-action: manipulation;
+  color: var(--cb-text);
+}
+.cb-board.cb-coal {
+  background: #4a5153;
+}
+.cb-board.cb-chalk {
+  background: #fff;
+}
+.cb-board.cb-place {
+  cursor: crosshair;
+  touch-action: none;
+}
+.cb-overflow {
+  pointer-events: none;
+}
+.cb-direction {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: #574734;
+  font-size: var(--cb-small);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cb-walnut .cb-direction {
+  color: white;
+}
+
+/* Point at the actual finished edges, independent of the band indicator. */
+.cb-measure {
+  position: absolute;
+  background: var(--cb-guide);
+  pointer-events: none;
+  z-index: 1;
+}
+.cb-measure span {
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  transform-origin: 0 0;
+  transform: translate(-50%, -100%);
+  color: var(--cb-measure-ink);
+  padding: 0 6px;
+  font-size: var(--cb-dim);
+  font-weight: 580;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.cb-width {
+  left: 0;
+  top: calc(-1 * var(--cb-gap));
+  width: 100%;
+  height: 1px;
+}
+.cb-height {
+  top: 0;
+  left: calc(-1 * var(--cb-gap));
+  height: 100%;
+  width: 1px;
+}
+.cb-height span {
+  top: 50%;
+  left: -3px;
+  transform: rotate(-90deg) translate(-50%, -100%);
+}
+.cb-measure i {
+  position: absolute;
+  display: block;
+  background: var(--cb-extension);
+}
+.cb-width i {
+  top: -6px;
+  width: 1px;
+  height: calc(var(--cb-gap) + 1px);
+}
+.cb-height i {
+  left: -6px;
+  width: calc(var(--cb-gap) + 1px);
+  height: 1px;
+}
+.cb-width i:first-child {
+  left: 0;
+}
+.cb-width i:last-child {
+  left: 100%;
+  --arrow-angle: 180deg;
+}
+.cb-height i:first-child {
+  top: 0;
+  --arrow-angle: 90deg;
+}
+.cb-height i:last-child {
+  top: 100%;
+  --arrow-angle: -90deg;
+}
+.cb-measure i::before,
+.cb-arrows::before,
+.cb-arrows::after {
+  content: '';
+  position: absolute;
+  /* Full included angle of 20°, identical for both axes and hole offsets. */
+  width: var(--cb-arrow);
+  height: calc(var(--cb-arrow) * 2 * tan(10deg));
+  background: var(--cb-guide);
+  clip-path: polygon(0 50%, 100% 0, 91% 50%, 100% 100%);
+  transform-origin: 0 50%;
+  transform: translateY(-50%) rotate(var(--arrow-angle, 0deg)) rotate(var(--reverse, 0deg));
+}
+.cb-width i::before {
+  top: 6.5px;
+  left: 0.5px;
+}
+.cb-height i::before {
+  left: 6.5px;
+  top: 0.5px;
+}
+/* A short dimension has its number above a continuation of the line.
+   If the arrowheads themselves would touch, put them outside as well. */
+.cb-measure span::after,
+.cb-offset i::after {
+  content: '';
+  display: var(--cb-leader, none);
+  position: absolute;
+  inset: auto 0 -4px;
+  height: 1px;
+  background: currentColor;
+}
+@container cb-panel (width < 72px) {
+  .cb-width span {
+    --cb-leader: block;
+    left: 100%;
+    transform: translateY(-100%);
+  }
+}
+@container cb-panel (height < 72px) {
+  .cb-height span {
+    --cb-leader: block;
+    top: 100%;
+    transform: rotate(-90deg) translate(-100%, -100%);
+  }
+}
+@container cb-panel (width < 40px) {
+  .cb-width {
+    --reverse: 180deg;
+  }
+  .cb-width::before {
+    content: '';
+    position: absolute;
+    right: 100%;
+    width: calc(var(--cb-arrow) + 4px);
+    height: 1px;
+    background: var(--cb-guide);
+  }
+}
+@container cb-panel (height < 40px) {
+  .cb-height {
+    --reverse: 180deg;
+  }
+  .cb-height::before {
+    content: '';
+    position: absolute;
+    bottom: 100%;
+    height: calc(var(--cb-arrow) + 4px);
+    width: 1px;
+    background: var(--cb-guide);
+  }
+}
+
+.cb-canvas button {
+  position: absolute;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  background: none;
+  border-radius: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+/* Only the stroke is scaled to show band thickness. The full 44px
+   target stays centred on the finished side, including on touch screens. */
+.cb-canvas .cb-side {
+  --cb-edge: var(--band-color);
+  --cb-weight: var(--band-width);
+  z-index: 2;
+  display: block;
+}
+.cb-side[data-edge=''] {
+  --cb-edge: #65726c;
+}
+.cb-side.cb-lock {
+  pointer-events: none;
+  opacity: 1;
+}
+.cb-side.cb-hot,
+.cb-side:focus-visible {
+  --cb-edge: var(--accent);
+  --cb-weight: calc(var(--band-width) + 3px);
+  z-index: 3;
+}
+.cb-side[aria-invalid='true'] {
+  --cb-edge: var(--error);
+}
+.cb-canvas .cb-side:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -6px;
+  z-index: 6;
+}
+.cb-side span,
+.cb-side em {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.cb-side span {
+  border: 0 solid var(--cb-edge);
+  outline: 1px solid #fff;
+}
+.cb-side[data-edge=''] span {
+  outline: none;
+}
+[data-step='edge'] .cb-side[data-edge=''] span {
+  background: white;
+}
+[data-step='edge'] .cb-side[data-edge=''] span,
+.cb-side[data-edge='']:focus-visible span {
+  border-style: dashed;
+}
+.cb-side em {
+  z-index: 1;
+  pointer-events: auto;
+  font-size: var(--cb-small);
+  font-style: normal;
+  font-weight: 640;
+  line-height: 1.25;
+  padding: 4px 7px;
+  white-space: nowrap;
+  border-radius: 5px;
+  background: white;
+  border: 1px solid var(--cb-edge);
+  color: var(--accent);
+}
+.cb-side[data-edge=''] em {
+  font-weight: 520;
+  color: var(--muted);
+  border-style: dashed;
+}
+.cb-side[aria-invalid='true'] em {
+  color: var(--error);
+}
+.cb-side:is(.cb-hot, :focus-visible) em {
+  color: white;
+  background: var(--cb-edge);
+  border-style: solid;
+  outline: 1px solid white;
+}
+[data-step='size'] .cb-side:not(:focus-visible) em {
+  display: none;
+}
+@media (hover: hover) {
+  .cb-side:not(:disabled, .cb-hot, :focus-visible):hover {
+    --cb-weight: calc(var(--band-width) + 1px);
+    z-index: 3;
+  }
+  .cb-side:not(:disabled, .cb-hot, :focus-visible):hover em {
+    display: block;
+    background: var(--tint);
+  }
+  .cb-side[data-edge='']:hover span {
+    border-style: dashed;
+  }
+}
+.cb-top,
+.cb-bottom {
+  left: 0;
+  width: 100%;
+  height: 44px;
+}
+.cb-left,
+.cb-right {
+  top: 0;
+  height: 100%;
+  width: 44px;
+}
+.cb-top {
+  top: -22px;
+}
+.cb-bottom {
+  bottom: -22px;
+}
+.cb-left {
+  left: -22px;
+}
+.cb-right {
+  right: -22px;
+}
+.cb-top span,
+.cb-bottom span {
+  border-top-width: var(--cb-weight);
+  width: 100%;
+}
+.cb-left span,
+.cb-right span {
+  border-left-width: var(--cb-weight);
+  height: 100%;
+}
+/* Keep the outside of each label inside the 44px target and clear of
+   the nearby dimension. Extend longer captions into the part. */
+.cb-left em {
+  transform: translate(-16px, -50%);
+}
+.cb-right em {
+  transform: translate(calc(-100% + 16px), -50%);
+}
+
+/* Rings use shadows so neither the measured diameter nor the hit target
+   depends on the panel finish or selection. */
+.cb-canvas .cb-bore {
+  --cb-state: #000;
+  --cb-radius: clamp(3.5px, 50cqw * var(--cb-diameter) / var(--cb-max-x), 41px);
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: max(var(--cb-hit), 2 * var(--cb-radius));
+  height: max(var(--cb-hit), 2 * var(--cb-radius));
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.cb-bore.cb-problem {
+  --cb-state: var(--error);
+}
+/* The selected button also owns the guides. Keep other centres above them. */
+.cb-bore.cb-selected {
+  z-index: 3;
+}
+.cb-bore:not(.cb-selected):is(:hover, :focus-visible) {
+  z-index: 5;
+}
+.cb-bore:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 0;
+  box-shadow:
+    0 0 0 4px white,
+    inset 0 0 0 1.5px white;
+}
+.cb-bit {
+  display: block;
+  width: calc(2 * var(--cb-radius));
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--cb-state);
+  box-shadow: 0 0 0 1.6px #fff;
+}
+.cb-bore:not(.cb-kind-face) .cb-bit {
+  border-radius: 0;
+}
+.cb-bore:hover .cb-bit {
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 3px var(--cb-state),
+    0 0 0 4px #fff;
+}
+.cb-bore.cb-problem .cb-bit {
+  box-shadow:
+    0 0 0 1.5px #fff,
+    0 0 0 3px var(--cb-state),
+    0 0 0 4.5px #fff;
+}
+.cb-bore:is(.cb-selected, :focus-visible) .cb-bit {
+  box-shadow:
+    0 0 0 3px #fff,
+    0 0 0 5px var(--cb-state),
+    0 0 0 6.5px #fff;
+}
+.cb-index {
+  position: absolute;
+  z-index: 1;
+  top: calc(50% + var(--cb-label-y));
+  left: calc(50% + var(--cb-label-x));
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 2px;
+  line-height: 1;
+  font-weight: 680;
+  font-size: var(--cb-small);
+  color: var(--cb-state);
+  background: white;
+  border-radius: 3px;
+}
+.cb-bore.cb-problem .cb-index {
+  border: 1px solid;
+}
+.cb-bore:is(.cb-selected, :focus-visible) .cb-index {
+  min-width: 20px;
+  height: 20px;
+  color: white;
+  background: var(--cb-state);
+  border: 1px solid white;
+}
+.cb-bore[data-compact] .cb-index {
+  pointer-events: none;
+}
+.cb-bore[data-compact]:not(.cb-selected, :hover, :focus-visible) .cb-index {
+  visibility: hidden;
+}
+/* Both coordinate lines are anchored at the selected centre. Above and
+   to the left of the board they read from the same origin as the fields. */
+.cb-offset {
+  position: absolute;
+  height: 1px;
+  color: var(--cb-state);
+  background: currentColor;
+  container: cb-offset / inline-size;
+  pointer-events: none;
+}
+.cb-offset-x {
+  right: 50%;
+  bottom: calc(50% + var(--cb-pos-y) + var(--cb-near));
+  width: var(--cb-pos-x);
+}
+.cb-offset-y {
+  top: 50%;
+  left: calc(50% - var(--cb-pos-x) - var(--cb-near));
+  width: var(--cb-pos-y);
+  transform-origin: top left;
+  transform: rotate(-90deg);
+}
+.cb-offset::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  border-left: 1px dashed currentColor;
+  box-shadow:
+    0.8px 0 0 #fff,
+    -0.8px 0 0 #fff;
+}
+.cb-offset-x::before {
+  right: 0;
+  height: calc(var(--cb-pos-y) + var(--cb-near) - var(--cb-radius) - 5px);
+}
+.cb-offset-y::before {
+  left: 0;
+  height: calc(var(--cb-pos-x) + var(--cb-near) - var(--cb-radius) - 5px);
+}
+.cb-arrows {
+  position: absolute;
+  inset: 0;
+  background: currentColor;
+}
+.cb-arrows::before,
+.cb-arrows::after {
+  top: 50%;
+  left: 0;
+  background: currentColor;
+}
+.cb-arrows::after {
+  --arrow-angle: 180deg;
+  left: 100%;
+}
+@container cb-offset (width < 40px) {
+  .cb-arrows {
+    --reverse: 180deg;
+    --tail: calc(var(--cb-arrow) + 3px);
+  }
+  .cb-offset-x .cb-arrows {
+    left: calc(-1 * var(--tail));
+  }
+  .cb-offset-x .cb-arrows::before {
+    left: var(--tail);
+  }
+  .cb-offset-y .cb-arrows {
+    right: calc(-1 * var(--tail));
+  }
+  .cb-offset-y .cb-arrows::after {
+    left: calc(100% - var(--tail));
+  }
+}
+@container cb-offset (width < 1px) {
+  .cb-arrows {
+    display: none;
+  }
+}
+.cb-offset i {
+  position: absolute;
+  font-size: var(--cb-small);
+  font-weight: 600;
+  font-style: normal;
+  line-height: 1.15;
+  padding: 0 6px;
+  white-space: nowrap;
+  left: 50%;
+  top: -3px;
+  transform: translate(-50%, -100%);
+}
+@container cb-offset (width < 72px) {
+  .cb-offset i {
+    --cb-leader: block;
+  }
+  .cb-offset-x i {
+    left: 100%;
+    transform: translateY(-100%);
+  }
+  .cb-offset-y i {
+    left: 0;
+    transform: translate(-100%, -100%);
+  }
+}
+@container cb-panel (width < 228px) or (height < 100px) {
+  .cb-board .cb-direction {
+    display: none;
+  }
+}
+@container cb-panel (width < 64px) {
+  .cb-right em {
+    transform: translate(-16px, -50%);
+  }
+}
+@container cb-panel (width < 358px) {
+  [data-step='size'] .cb-board:has(.cb-side:is(:hover, :focus-visible)) .cb-direction {
+    visibility: hidden;
+  }
+}
+@media (max-width: 850px), (max-height: 660px) {
+  .cb-canvas {
+    --cb-gap: 44px;
+    --cb-arrow: 14px;
+    --cb-dim: var(--text);
+    inset: calc(var(--cb-gap) + 24px) 22px 16px calc(var(--cb-gap) + 24px);
+  }
+}

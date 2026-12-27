@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { read, utils, write } from 'xlsx'
 import type { Customer, Cut } from './types'
 import { parseBook, writeBooks } from './excel'
+import { validate } from './rules'
 
 const customer: Customer = { name: 'Тест', email: 'test@example.invalid', phone: '+70000000000', pack: true }
 function cut(id = 1): Cut {
@@ -178,6 +179,51 @@ describe('Бланк распила', () => {
 })
 
 describe('Границы и сохранность данных', () => {
+  it.each(['biff8', 'xlsx'] as const)(
+    'просит сверить произвольный текст в G и сохраняет материал группы в %s',
+    (type) => {
+      const note = 'Шаблон согласовать с мастером'
+      const [first, next] = parseBook(
+        workbook(
+          [
+            [1, 598, 398, 2, 16, null, note, 'в тон', 'DD', 'DD'],
+            [2, 260, 100, 1, null, null, null, null, 'DD', 'DD'],
+          ],
+          type,
+        ),
+        'распил.xls',
+      )
+      expect(first).toMatchObject({ decor: 'Орех', note })
+      expect(validate(first, [first, next])).toMatchObject([
+        { level: 'ask', detail: expect.stringContaining('G11') },
+      ])
+      expect(next).toMatchObject({ decor: 'Орех', note: '', edgeColor: 'в тон', thickness: 16 })
+      const [saved] = writeBooks([first, next], customer)
+      const sheet = read(saved.bytes).Sheets['1']
+      expect(sheet.G10.v).toBe('Орех')
+      expect(sheet.G11.v).toContain(note)
+    },
+  )
+
+  it('принимает цвета, артикулы и произвольный заголовок новой группы', () => {
+    const names = [
+      'Белый',
+      'Чёрный',
+      'Дуб Бардолино H1145 ST10',
+      'Белый классический шагрень W 960 ST7',
+      'Гикори натуральный H 3730 ST10',
+      'U708 ST9 влагостойкий',
+    ]
+    const rows = names.map((value, i) => [i + 1, 598, 398, 1, 16, null, value, 'в тон', 'DD', 'DD'])
+    const group = 'Декор по образцу заказчика'
+    const parts = parseBook(
+      workbook([...rows, [], [null, null, null, null, null, null, group], [6, 250, 150, 1, 16]]),
+      'распил.xls',
+    )
+    expect(parts.map((p) => p.decor)).toEqual([...names, group])
+    expect(parts.every((p) => !p.source?.unsupported && !p.note)).toBe(true)
+  })
+
   it('сохраняет точные стороны без лишнего эскиза и не путает примечание с отметкой сверления', () => {
     const p = cut()
     p.edges = { top: '', bottom: 'D', left: 'D', right: 'L' }

@@ -183,7 +183,7 @@ export function availableDecors(thickness: number) {
 export function decorProblem(value: string, thickness: number) {
   const label = value.toUpperCase()
   const found = label.match(
-    /(?:^|[^A-ZА-ЯЁ0-9])((?:A?[UWF]|H|Н)\s*\d{3,5})(?:\s*[-/]?\s*(ST\s*\d{1,2}|SM))?(?![0-9])/u,
+    /(?:^|[^A-ZА-ЯЁ0-9])((?:A?[UWF]|H|Н)\s*\d{3,5})(?:\s*[-/]?\s*(ST\s*\d+|SM))?(?![0-9])/u,
   )
   if (!found) return ''
   const code = found[1].replace('Н', 'H').replace(/\s/g, '')

@@ -19,11 +19,23 @@ async function check(width) {
   })
   page.setDefaultTimeout(pages ? 30000 : 6000)
   page.on('pageerror', (e) => errors.push(e.message))
-  page.on('request', (req) => {
-    if (req.url().startsWith('http') && !req.url().startsWith(origin)) errors.push(req.url())
+  await page.route(/^https?:/, (route) => {
+    const req = route.request()
+    if (req.method() !== 'GET' || !req.url().startsWith(origin)) {
+      errors.push('Заблокирован запрос за пределами демонстрации')
+      return route.abort()
+    }
+    return route.continue()
   })
   const field = (name) => page.getByLabel(name, { exact: true })
   const button = (name) => page.getByRole('button', { name, exact: typeof name === 'string' })
+  const step = async (id) => {
+    const header = page.locator(`.step-trigger[aria-controls="step-${id}"]`)
+    await header.click()
+    await page.locator(`#step-${id}`).waitFor()
+    assert.equal(await header.getAttribute('aria-expanded'), 'true')
+    assert.equal(await page.locator('.step-trigger[aria-expanded=true]').count(), 1)
+  }
   const order = () => page.evaluate(() => JSON.parse(localStorage.getItem('dsp.builder.v1')).parts[0])
   const fill = async (name, value) => {
     const a = field(name)
@@ -36,7 +48,8 @@ async function check(width) {
   await field('Длина распила').waitFor()
   const thickness = field('Толщина плиты')
   assert.deepEqual(await supported(thickness), ['8', '16', '25', '32', '3.2'])
-  await page.getByText('Номер и примечание', { exact: true }).click()
+  assert(await field('Номер детали').isVisible())
+  assert(await field('Примечание').isVisible())
   for (const [name, key, max] of [
     ['Длина распила', 'b', 2770],
     ['Ширина распила', 'c', 2040],
@@ -44,6 +57,14 @@ async function check(width) {
     ['Номер детали', 'id', 9999],
   ]) {
     const initial = (await order())[key]
+    const numberField = field(name)
+    if (width < 600) await numberField.tap()
+    else await numberField.click()
+    assert(
+      await numberField.evaluate((input) => input.selectionStart === input.selectionEnd),
+      name + ' — при нажатии число не должно выделяться целиком',
+    )
+    await numberField.blur()
     for (const bad of [
       '-2',
       '0',
@@ -83,8 +104,12 @@ async function check(width) {
       assert.equal((await order())[key], n)
     }
   }
-  await page.getByText('Номер и примечание', { exact: true }).click()
+  await fill('Примечание', 'А'.repeat(180))
+  await fill('Примечание', 'Б'.repeat(181))
+  assert.equal(await field('Примечание').inputValue(), 'А'.repeat(180))
+  await fill('Примечание', '')
   const material = 'Цвет или артикул ЛДСП'
+  await button('Ввести вручную').click()
   const original = await field(material).inputValue()
   await fill(material, 'Д'.repeat(180))
   await fill(material, 'Д'.repeat(181))
@@ -92,6 +117,9 @@ async function check(width) {
   await thickness.selectOption('3.2')
   assert.equal(await thickness.inputValue(), '16')
   await fill(material, original)
+  await button('Выбрать из палитры').click()
+  await page.getByRole('dialog', { name: 'Палитра ЛДСП' }).waitFor()
+  await page.keyboard.press('Escape')
   const edge = page.getByLabel(/^Кромка · /)
   for (const [t, expected] of [
     ['8', ['', 'L']],
@@ -101,7 +129,7 @@ async function check(width) {
     ['16', ['', 'L', 'D']],
   ]) {
     await thickness.selectOption(t)
-    await button('Кромка').click()
+    await step('edge')
     for (const [side, key] of [
       ['Сверху', 'top'],
       ['Справа', 'right'],
@@ -109,13 +137,22 @@ async function check(width) {
       ['Слева', 'left'],
     ]) {
       await page.locator('.cb-edge-grid button').filter({ hasText: side }).click()
+      assert.equal(await edge.getAttribute('aria-label'), 'Кромка · ' + side.toLowerCase())
+      assert.equal(await page.locator('.cb-side.cb-hot[aria-pressed=true]').count(), 1)
       assert.deepEqual(await supported(edge), expected, t + ' ' + side)
       for (const code of expected) {
         await edge.selectOption(code)
         assert.equal((await order()).edges[key], code)
+        const band = page.locator('.cb-side.cb-hot')
+        assert.equal(await band.getAttribute('data-edge'), code)
+        assert.equal(await page.locator('.cb-edge-grid [aria-pressed=true]').getAttribute('data-edge'), code)
+        assert.equal(
+          await band.locator('span').evaluate((el) => getComputedStyle(el).borderStyle),
+          code ? 'solid' : 'dashed',
+        )
       }
     }
-    await button('Размеры').click()
+    await step('size')
     if (t === '3.2') {
       await fill('Цвет ДВПО', 'Белый')
       assert.equal(await thickness.inputValue(), '3.2')
@@ -132,25 +169,27 @@ async function check(width) {
       }
     }
   }
-  await button('Кромка').click()
+  await step('edge')
   await fill('Цвет кромки', '   ')
-  await button(/Укажите цвет кромки/).waitFor()
+  await page.locator('.report').getByText('Укажите цвет кромки').waitFor()
   await fill('Цвет кромки', 'в тон')
-  await button('Размеры').click()
+  await step('size')
   await fill('Ширина распила', 54)
-  await button('Кромка').click()
+  await step('edge')
   assert.deepEqual(await supported(edge), [''])
-  assert(await button('Применить ко всем сторонам').isDisabled())
-  await button('Размеры').click()
+  const allSides = page.locator('.cb-edge-grid').getByRole('button', { name: 'Все стороны' })
+  assert(await allSides.isDisabled())
+  await step('size')
   await fill('Ширина распила', 55)
-  await button('Кромка').click()
+  await step('edge')
   assert.deepEqual(await supported(edge), ['', 'L', 'D'])
-  await button('Размеры').click()
+  assert(await allSides.isEnabled())
+  await step('size')
   await fill('Ширина распила', 398)
   const type = field('Диаметр × глубина, мм')
   for (const t of ['8', '16', '25', '32', '3.2']) {
     await thickness.selectOption(t)
-    await button('Отверстия').click()
+    await step('holes')
     if (t === '3.2') {
       assert(await type.isDisabled())
       assert(await button('Добавить отверстие').isDisabled())
@@ -167,19 +206,23 @@ async function check(width) {
         }
       }
     }
-    await button('Размеры').click()
+    await step('size')
   }
   await button('Пример').click()
   await button('Полка с четырьмя отверстиями').click()
-  await button('Отверстия').click()
-  const pick = field('Выбрать отверстие')
-  const holes = await supported(pick)
+  await step('holes')
+  const rows = page.locator('.hole-row button[aria-pressed]')
+  const holes = (await order()).holes
   assert.equal(holes.length, 4)
-  for (const key of holes) {
-    await pick.selectOption(key)
-    assert.equal(await pick.inputValue(), key)
+  assert.equal(await rows.count(), holes.length)
+  for (const [index, hole] of holes.entries()) {
+    await rows.nth(index).press('Enter')
+    assert.equal(await rows.nth(index).getAttribute('aria-pressed'), 'true')
+    assert.equal(await page.locator('.hole-row button[aria-pressed=true]').count(), 1)
+    assert.equal(await field('От левого края').inputValue(), String(hole.x))
+    assert.equal(await field('От верхнего края').inputValue(), String(hole.y))
   }
-  await pick.selectOption(holes[0])
+  await rows.first().click()
   for (const [name, key, max] of [
     ['От левого края', 'x', 595.6],
     ['От верхнего края', 'y', 395.6],
@@ -194,16 +237,19 @@ async function check(width) {
       assert.equal((await order()).holes[0][key], Number(String(n).replace(',', '.')))
     }
   }
-  await button(/^Скачать( заказ)?$/).click()
-  await page.getByText('Контакты и упаковка', { exact: true }).click()
-  const zip = button('Excel и эскизы в ZIP')
+  await button('Оформить заказ').click()
+  await button('Отправить заказ').waitFor()
+  const zip = button('Расчет и эскизы')
   for (const [name, bad, good] of [
-    ['Фамилия и имя', '111', 'Иванов Иван'],
+    ['Фамилия, имя, отчество', '111', 'Иванов Иван'],
     ['Телефон', '+7 123', '+7 (999) 123-45-67'],
     ['Электронная почта', 'a@b', 'ivanov@example.org'],
   ]) {
     await fill(name, bad)
     assert(await zip.isDisabled())
+    await button('Отправить заказ').click()
+    await field(name).and(page.locator(':focus')).waitFor()
+    assert.equal(await field(name).getAttribute('aria-invalid'), 'true')
     await fill(name, good)
     assert(await zip.isEnabled())
   }
