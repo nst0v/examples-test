@@ -85,7 +85,7 @@ async function exercise(width, height) {
     assert(Math.abs(Number(value.replace(',', '.')) - expected) < 4, 'Ошибка координаты клика')
   }
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await page.getByRole('button', { name: 'Размеры', exact: true }).click()
+  await page.getByRole('button', { name: 'Деталь', exact: true }).click()
   await change(398)
   assert.equal(await sample(), 399.6)
   assert.equal(await box.evaluate((el) => el.getAnimations({ subtree: true }).length), 0)
