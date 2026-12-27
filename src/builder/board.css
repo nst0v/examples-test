@@ -315,11 +315,6 @@
   border: 1px solid var(--cb-edge);
   color: var(--accent);
 }
-.cb-side[data-edge=''] em {
-  font-weight: 520;
-  color: var(--muted);
-  border-style: dashed;
-}
 .cb-side[aria-invalid='true'] em {
   color: var(--error);
 }
@@ -594,7 +589,7 @@
   }
 }
 @container cb-panel (width < 358px) {
-  [data-step='size'] .cb-board:has(.cb-side:is(:hover, :focus-visible)) .cb-direction {
+  [data-step='size'] .cb-board:has(.cb-side:is(:hover, :focus-visible) em) .cb-direction {
     visibility: hidden;
   }
 }

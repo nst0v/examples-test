@@ -147,9 +147,10 @@ function bandCaptions(
   })
   const compact = width < 100 || height < 56
   for (const s of step === 'edge' && compact ? [active] : sides) {
+    if (!edges[s]) continue
     const vertical = s === 'left' || s === 'right'
     const length = vertical ? height : width
-    const w = step === 'size' && width > 150 ? 70 : edges[s] ? 31 : 21
+    const w = step === 'size' && width > 150 ? 70 : 31
     const h = 14
     // The box includes the border. Lateral captions stay within 16px
     // of the board on the outside, leaving space for the dimensions.
@@ -286,14 +287,14 @@ export function Board({
             const active = step === 'edge' && side === s
             const code = p.edges[s]
             const invalid = !canBand(p, s, code)
-            const value = code ? fmt(edgeMm(code)) + ' мм' : 'Нет кромки'
+            const value = code ? fmt(edgeMm(code)) + ' мм' : 'Без кромки'
             const label = sideTitle[s] + ' · ' + value
             const at = captions.get(s)
             return (
               <button
                 type="button"
                 aria-label={label}
-                title={label}
+                title={code ? label : undefined}
                 aria-pressed={active}
                 aria-invalid={invalid || undefined}
                 data-edge={code}
@@ -308,7 +309,7 @@ export function Board({
                 <span />
                 {at && (
                   <em style={s === 'left' || s === 'right' ? { top: at } : { left: at }}>
-                    {step === 'size' && b * scale > 150 ? label : code ? value : 'Нет'}
+                    {step === 'size' && b * scale > 150 ? label : value}
                   </em>
                 )}
               </button>

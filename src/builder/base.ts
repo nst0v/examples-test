@@ -48,7 +48,8 @@ export function blank(id = 1): Cut {
 export function example(conflict = false): Cut {
   const b = conflict ? 748 : 598,
     c = conflict ? 326 : 398
-  const xs = conflict ? [8, 742] : [36, 564],
+  // The starter shelf uses 16 × 10 intervals of 32 mm, centred to whole millimetres.
+  const xs = conflict ? [8, 742] : [44, 556],
     ys = conflict ? [23, 407] : [40, 360]
   return {
     ...blank(conflict ? 7 : 1),

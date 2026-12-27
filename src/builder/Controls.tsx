@@ -375,13 +375,14 @@ function Fields({
           {sides.map((s) => (
             <button
               aria-pressed={s === side}
+              aria-label={p.edges[s] ? undefined : sideTitle[s] + ' · Без кромки'}
               data-edge={p.edges[s]}
               className={'edge-' + s + (canBand(p, s, p.edges[s]) ? '' : ' invalid')}
               key={s}
               onClick={() => setSide(s)}
             >
               <span>{sideTitle[s]}</span>
-              <b>{p.edges[s] ? fmt(edgeMm(p.edges[s])) + ' мм' : 'Нет'}</b>
+              {p.edges[s] && <b>{fmt(edgeMm(p.edges[s]))} мм</b>}
             </button>
           ))}
           <button

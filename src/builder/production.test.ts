@@ -10,6 +10,14 @@ const customer = { name: '', phone: '', email: '', pack: false }
 const check = (p: Cut) => validate(p, [p])
 
 describe('Допуск к выгрузке', () => {
+  it('стартовая полка проходит проверку без замечаний и рекомендаций по шагу', () => {
+    const p = example()
+    expect(check(p)).toEqual([])
+    expect(p.holes).toHaveLength(4)
+    expect(pitchGaps(p.holes, 'x')).toEqual([])
+    expect(pitchGaps(p.holes, 'y')).toEqual([])
+  })
+
   it.each(conflictExamples)('пример № %i блокируется и после смены номера', async (id) => {
     const part = { ...conflictExample(id), id: 101 }
     const order = [example(), part]

@@ -18,7 +18,7 @@ import { Dimensions, LengthPitch, Report, stepFor } from './Summary'
 import { Board } from './Board'
 import { Modal, Controls } from './Controls'
 import { blank, fmt, example, uid, type Step } from './base'
-import { conflictExample, conflictExamples } from './examples'
+import { conflictExample, conflictExamples, refreshStarter } from './examples'
 import { validate } from './rules'
 import { operations } from './operations'
 import { OrderForm } from './OrderForm'
@@ -37,15 +37,23 @@ function start(parts: Cut[], demo = false): Order {
 }
 function read() {
   try {
-    const o = JSON.parse(localStorage.getItem(cacheKey) || 'null') as Order
+    const o = JSON.parse(localStorage.getItem(cacheKey) || 'null') as Order & { demoVersion?: number }
     if (
       Array.isArray(o?.parts) &&
       o.parts.length > 0 &&
       o.parts.length <= MAX_ID &&
       o.parts.every(validStoredPart) &&
       new Set(o.parts.map((part) => part.key)).size === o.parts.length
-    )
+    ) {
+      if (
+        o.demo === true &&
+        o.demoVersion === undefined &&
+        o.parts.length === 1 &&
+        o.current === o.parts[0].key
+      )
+        return { ...o, parts: [refreshStarter(o.parts[0])] }
       return o
+    }
   } catch {}
   return start([example()], true)
 }
@@ -96,7 +104,8 @@ export function Builder() {
   }, [p.key])
   useEffect(() => {
     try {
-      localStorage.setItem(cacheKey, JSON.stringify(order))
+      // Remember the upgrade even if someone later enters the original coordinates by hand.
+      localStorage.setItem(cacheKey, JSON.stringify(order.demo ? { ...order, demoVersion: 2 } : order))
       setLocal(true)
     } catch {
       setLocal(false)

@@ -146,6 +146,12 @@ async function check(width) {
         const band = page.locator('.cb-side.cb-hot')
         assert.equal(await band.getAttribute('data-edge'), code)
         assert.equal(await page.locator('.cb-edge-grid [aria-pressed=true]').getAttribute('data-edge'), code)
+        if (!code) {
+          assert.equal(await band.locator('em').count(), 0)
+          assert.equal(await band.getAttribute('title'), null)
+          assert.equal(await band.getAttribute('aria-label'), side + ' · Без кромки')
+          assert.equal(await page.locator('.cb-edge-grid [aria-pressed=true]').innerText(), side)
+        }
         assert.equal(
           await band.locator('span').evaluate((el) => getComputedStyle(el).borderStyle),
           code ? 'solid' : 'dashed',
@@ -213,7 +219,15 @@ async function check(width) {
   await step('holes')
   const rows = page.locator('.hole-row button[aria-pressed]')
   const holes = (await order()).holes
-  assert.equal(holes.length, 4)
+  assert.deepEqual(
+    holes.map(({ x, y }) => [x, y]),
+    [
+      [44, 40],
+      [556, 40],
+      [44, 360],
+      [556, 360],
+    ],
+  )
   assert.equal(await rows.count(), holes.length)
   for (const [index, hole] of holes.entries()) {
     await rows.nth(index).press('Enter')

@@ -88,7 +88,7 @@ async function exercise(width, height) {
     assert(frame.width > 0 && frame.height > 0 && frame.pageWidth <= width)
     assert(Math.abs(frame.height - frame.scale * frame.c) < 0.1, 'Неверные пропорции')
     assert(
-      Math.abs(frame.x - frame.scale * 36) < 0.1 && Math.abs(frame.y - frame.scale * 40) < 0.1,
+      Math.abs(frame.x - frame.scale * 44) < 0.1 && Math.abs(frame.y - frame.scale * 40) < 0.1,
       'Сместился центр',
     )
     assert(Math.abs(frame.overflow - Math.max(0, 360 - frame.c) * frame.scale) < 0.1, 'Сместилась штриховка')

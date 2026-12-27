@@ -1,6 +1,17 @@
 import { example, face, ring } from './base'
 import type { Cut, Hole } from './types'
 
+// Edited examples also carry demo=true. Only replace an exact copy of the
+// previous starter shelf, including the drill order, finish and all fields.
+export function refreshStarter(p: Cut): Cut {
+  if (p.holes.length !== 4) return p
+  const shelf = example()
+  const holes = shelf.holes.map((h, i) => ({ ...h, key: p.holes[i].key }))
+  const current = { ...shelf, key: p.key, holes }
+  const previous = { ...current, holes: holes.map((h, i) => ({ ...h, x: i % 2 ? 564 : 36 })) }
+  return JSON.stringify(p) === JSON.stringify(previous) ? current : p
+}
+
 // Размеры распила и кромки из строк заказа, оси перенесены с эскизов.
 // Декор демонстрационный. Номера не участвуют в проверке.
 export const conflictExamples = [

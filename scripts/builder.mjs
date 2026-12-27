@@ -214,6 +214,37 @@ async function run(width, height) {
   await checkWidth('398', '0,8 + 0,8', '399,6')
   assert(await board.isVisible(), width + 'px · деталь не видна')
   assert.equal(await bores.count(), 4)
+  await step('holes').click()
+  await open('Проверить заказ')
+  await button('К оформлению', dialog).waitFor()
+  assert.equal(await dialog.locator('.pitch-review').count(), 0)
+  await close()
+  await step('size').click()
+  if (!mobile) {
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('dsp.builder.v1')))
+    const restore = async (order) => {
+      await page.evaluate((o) => localStorage.setItem('dsp.builder.v1', JSON.stringify(o)), order)
+      await page.reload()
+      await button('Деталь № 1').waitFor()
+      return (await saved()).parts[0]
+    }
+    const fresh = await saved()
+    const old = structuredClone(fresh)
+    delete old.demoVersion
+    const shelf = old.parts[0]
+    shelf.holes.forEach((h, i) => (h.x = i % 2 ? 564 : 36))
+    assert.deepEqual(await restore({ ...old, demo: false }), shelf)
+    const edited = { ...shelf, note: 'Мой заказ' }
+    assert.deepEqual(await restore({ ...old, parts: [edited] }), edited)
+    await open('Оформить заказ')
+    await dialog.locator('.pitch-review summary').filter({ hasText: '528 мм' }).click()
+    await dialog.locator('.pitch-review li').filter({ hasText: 'отверстия 1 и 2' }).waitFor()
+    await layout('Шаг по длине')
+    await close()
+    assert.deepEqual(await restore(old), fresh.parts[0])
+    assert.deepEqual(await restore({ ...fresh, parts: [shelf] }), shelf)
+    await restore(fresh)
+  }
   await checkMaterial(page)
   await button('Деталь № 1').press('Enter')
   await button('Примеры', partMenu).waitFor()
@@ -297,11 +328,7 @@ async function run(width, height) {
   await close()
   await open('Оформить заказ')
   await layout('Выгрузка')
-  // The sample's 528 mm spacing along the length is guidance only.
-  await dialog.locator('.pitch-review summary').filter({ hasText: '528 мм' }).click()
-  await dialog.locator('.pitch-review li').filter({ hasText: 'отверстия 1 и 2' }).waitFor()
-  await layout('Шаг по длине')
-  await dialog.locator('.pitch-review summary').click()
+  assert.equal(await dialog.locator('.pitch-review').count(), 0)
   let book
   if (!mobile) {
     book = await getFile('Скачать только расчет в Excel', '.xls')
