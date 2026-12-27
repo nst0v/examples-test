@@ -1,5 +1,6 @@
-import { useId, useState, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { type CSSProperties, useState, useMemo, useRef, type PointerEvent as ReactPointerEvent } from 'react'
 import { ArrowRight } from 'lucide-react'
+import './boardMotion.css'
 import type { Concern, Cut, Hole, Side } from './types'
 import { sides } from './types'
 import { finished } from './rules'
@@ -83,7 +84,6 @@ export function Board({
   createHole,
   allowNew,
 }: Props) {
-  const pattern = 'h' + useId().replace(/:/g, '')
   const [hover, setHover] = useState<Side | null>(null)
   const width = useRef<HTMLDivElement>(null)
   const { b, c } = finished(p),
@@ -102,11 +102,13 @@ export function Board({
         Укажите размеры распила
       </div>
     )
-  const maxX = Math.max(b, ...p.holes.map((h) => (h.kind === 'left' || h.kind === 'right' ? 0 : h.x)))
-  const maxY = Math.max(c, ...p.holes.map((h) => (h.kind === 'top' || h.kind === 'bottom' ? 0 : h.y)))
-  const ratio = maxX / maxY
-  const sx = (100 * b) / maxX,
-    sy = (100 * c) / maxY
+  // Keep the true dimensions in the order. The board alone interpolates in mm.
+  const extent = {
+    '--cb-b': b,
+    '--cb-c': c,
+    '--cb-far-x': Math.max(0, ...p.holes.map((h) => (h.kind === 'left' || h.kind === 'right' ? 0 : h.x))),
+    '--cb-far-y': Math.max(0, ...p.holes.map((h) => (h.kind === 'top' || h.kind === 'bottom' ? 0 : h.y))),
+  } as CSSProperties
   const placement = step === 'holes' && allowNew
   function place(e: ReactPointerEvent<HTMLDivElement>) {
     if (e.button !== 0 || !placement || !width.current) return
@@ -117,15 +119,10 @@ export function Board({
   }
   return (
     <div className="cb-canvas">
-      <div
-        className="cb-box"
-        style={{ width: 'min(100%, ' + ratio * 100 + 'cqh)', aspectRatio: String(ratio) }}
-      >
+      <div className="cb-box" data-placing={placement || undefined} style={extent}>
         <div
           className={'cb-board cb-' + finish + (placement ? ' cb-place' : '')}
           style={{
-            width: sx + '%',
-            height: sy + '%',
             backgroundImage: surface ? 'url(' + surface + ')' : undefined,
           }}
           ref={width}
@@ -170,36 +167,7 @@ export function Board({
             </span>
           ) : null}
         </div>
-        {(maxY > c || maxX > b) && (
-          <svg className="cb-overflow" width="100%" height="100%" aria-hidden="true">
-            <defs>
-              <pattern
-                id={pattern}
-                patternUnits="userSpaceOnUse"
-                width="9"
-                height="9"
-                patternTransform="rotate(35)"
-              >
-                <rect width="9" height="9" fill="#fff1eb" />
-                <path stroke="#e8a496" d="M1 0V9" />
-              </pattern>
-            </defs>
-            <rect x={sx + '%'} y="0" width={100 - sx + '%'} height="100%" fill={'url(#' + pattern + ')'} />
-            <rect
-              x="0"
-              y={sy + '%'}
-              width={sx + '%'}
-              height={100 - sy + '%'}
-              fill={'url(#' + pattern + ')'}
-            />
-            {sy < 100 && (
-              <line x1="0" x2={sx + '%'} y1={sy + '%'} y2={sy + '%'} stroke="#b53a1a" strokeWidth="2" />
-            )}
-            {sx < 100 && (
-              <line x1={sx + '%'} x2={sx + '%'} y1="0" y2={sy + '%'} stroke="#b53a1a" strokeWidth="2" />
-            )}
-          </svg>
-        )}
+        <div className="cb-overflow" aria-hidden="true" />
         {p.holes.map((h, i) => {
           const cx = h.kind === 'right' ? b : h.kind === 'left' ? 0 : h.x,
             cy = h.kind === 'bottom' ? c : h.kind === 'top' ? 0 : h.y
@@ -214,15 +182,18 @@ export function Board({
                 (issue?.level === 'error' ? ' cb-problem' : issue ? ' cb-attention' : '') +
                 (step === 'holes' && selected === h.key ? ' cb-selected' : '')
               }
-              style={{
-                left: (Math.max(0, cx) / maxX) * 100 + '%',
-                top: (Math.max(0, cy) / maxY) * 100 + '%',
-              }}
+              style={
+                {
+                  '--cb-x': Math.max(0, cx),
+                  '--cb-y': Math.max(0, cy),
+                  '--cb-diameter': h.diameter,
+                } as CSSProperties
+              }
               onClick={() => selectHole(h.key)}
               title={'Отверстие ' + (i + 1) + ' · Ø' + fmt(h.diameter)}
               aria-label={'Изменить отверстие ' + (i + 1)}
             >
-              <span style={{ width: 'clamp(7px, ' + (h.diameter / maxX) * 100 + 'cqw, 82px)' }} />
+              <span />
             </button>
           )
         })}

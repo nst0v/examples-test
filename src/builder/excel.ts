@@ -1,6 +1,7 @@
 import { read, utils, write, type WorkSheet } from 'xlsx'
 import type { Customer, Cut, Edge } from './types'
 import { needsDrawing } from './base'
+import { MAX_ID, MAX_QTY, MAX_TEXT, isFibre, stockLimits, validThickness } from './limits'
 
 const first = 11
 const last = 40
@@ -11,14 +12,87 @@ const text = (value: unknown) =>
     .normalize('NFC')
 const normalize = (value: unknown) => text(value).toLowerCase().replace(/\s+/gu, ' ')
 const instruction = /^(?:\d+\)|из конечных|толщину кромки|поясняем|кромка v\s*[-–—]|[ldv]{1,2}\s*[-–—])/i
-const operation = /^(?:эскиз|по эскизу|[rр]\s*\d|в тон|радиус|присадка|фрезеровка|петл|примечание\s*·)/iu
-const fiber = /оргалит|двп|хдф|hdf/iu
+const operation =
+  /^(?:эскиз|по эскизу|[rр]\s*\d|радиус|присадк|фрезеровк|петл|\d+\s+петл|скос|паз(?:\s|$)|наклонный рез|вырез)/iu
+const noEdge = /^(?:нет|[-–—])$/iu
+const maxSheetRows = 256
 
-function parseNumber(s: string) {
-  // Reject partial numbers and units instead of silently rounding or truncating.
-  if (!/^[+-]?(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[,.]\d+)?$/.test(s)) return 0
-  const n = Number(s.replace(/\s/g, '').replace(',', '.'))
-  return Number.isFinite(n) ? n : 0
+function invalid(address: string, reason: string): never {
+  throw new Error(address + ' — ' + reason)
+}
+
+function short(value: string, address: string) {
+  if (value.length > MAX_TEXT) invalid(address, 'Сократите текст до ' + MAX_TEXT + ' символов.')
+  return value
+}
+
+// Empty cells stay editable. Explicit zeros, signs, units, exponents, partial
+// decimals and non-zero fractions must never be treated as missing cells.
+function readNumber(value: string, address: string, max: number): number {
+  if (!value) return 0
+  if (/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)(?:[,.]0+)?$/u.test(value)) {
+    const n = Number(value.replace(/\s/g, '').replace(',', '.'))
+    if (Number.isSafeInteger(n) && n > 0 && n <= max) return n
+  }
+  return invalid(address, 'Укажите целое число от 1 до ' + max + '.')
+}
+
+function readThickness(value: string, decor: string, address: string) {
+  if (isFibre({ decor }) && /^0*3[.,]20*$/.test(value)) return 3.2
+  if (!isFibre({ decor }) && /^\d+(?:[,.]0+)?$/.test(value)) {
+    const thickness = Number(value.replace(',', '.'))
+    if (thickness && validThickness({ decor, thickness })) return thickness
+  }
+  return invalid(
+    address,
+    isFibre({ decor })
+      ? 'Для оргалита укажите 3,2 мм числом или оставьте ячейку пустой.'
+      : 'В бланке ЛДСП укажите толщину 8, 16, 25 или 32 мм.',
+  )
+}
+
+function readCell(sheet: WorkSheet, address: string) {
+  const cell = sheet[address]
+  if (!cell) return ''
+  if (cell.f || cell.F) invalid(address, 'Замените формулу её числовым или текстовым значением.')
+  if (cell.t === 'z') return ''
+  if ((cell.t !== 'n' && cell.t !== 's') || (cell.t === 'n' && String(cell.z).includes('%')))
+    invalid(address, 'Нужны данные бланка. Проверьте тип ячейки, формат и ошибки Excel.')
+  return text(cell.v)
+}
+
+function checkFooter(sheet: WorkSheet) {
+  const range = sheet['!fullref'] || sheet['!ref']
+  if (!range) return
+  const end = utils.decode_range(range).e.r + 1
+  if (end > maxSheetRows)
+    invalid(
+      'После строки 40',
+      'Слишком большой лист. Проверьте лишние строки и перенесите детали в отдельный бланк.',
+    )
+  // The actual template has totals, prices, signatures and a version in rows
+  // 41–48. No part can be silently lost by inserting a row before or after them.
+  for (let row = last + 1; row <= end; row++) {
+    const has = (col: string) => {
+      const cell = sheet[col + row]
+      return cell && (text(cell.v) || cell.f || cell.F)
+    }
+    const a = normalize(sheet['A' + row]?.v)
+    const g = normalize(sheet['G' + row]?.v)
+    const footer =
+      /^(?:всего|исполнитель|заказчик)/u.test(a) ||
+      /^(?:площадь|кромка|ver\.)/u.test(g) ||
+      normalize(sheet['I' + row]?.v) === 'итого'
+    const extra =
+      ['B', 'C'].find(has) ||
+      (a && /^[-+]?\d/.test(a) ? 'A' : undefined) ||
+      (!footer && Array.from(columns).find(has))
+    if (extra)
+      invalid(
+        extra + row,
+        'Для деталей отведены строки 11–40. Перенесите остальные позиции в отдельный файл.',
+      )
+  }
 }
 
 function openSheet(bytes: Uint8Array): WorkSheet {
@@ -28,52 +102,96 @@ function openSheet(bytes: Uint8Array): WorkSheet {
   if (bytes.length > 10 * 1024 * 1024) throw new Error('Размер бланка не должен превышать 10 МБ.')
   let sheet: WorkSheet | undefined
   try {
-    // Read cell values only. No formulas, macros, HTML, external data or formatting are propagated.
-    sheet = read(bytes, {
+    // Inspect formulas but never execute or copy them. Keep dates distinct from numeric dimensions.
+    const book = read(bytes, {
       type: 'array',
       sheets: ['1'],
-      sheetRows: last,
-      cellFormula: false,
+      sheetRows: maxSheetRows,
+      cellFormula: true,
+      cellDates: true,
+      cellNF: true,
       bookVBA: false,
       cellHTML: false,
       cellText: false,
-    }).Sheets['1']
+    })
+    sheet = book.Sheets['1']
+    if (book.SheetNames.length !== 1) sheet = undefined
   } catch {
     throw new Error('Не удалось прочитать книгу Excel. Проверьте файл и защиту паролем.')
   }
   if (
     !sheet ||
     !['B9', 'C9', 'I10', 'J10'].every((address, i) =>
-      new RegExp('размер[а-я]*\\s*' + ((i % 2) + 1), 'i').test(normalize(sheet[address]?.v)),
+      new RegExp('(?:^|\\s)размер[а-я]*\\s*' + ((i % 2) + 1) + '(?!\\d)', 'i').test(
+        normalize(sheet[address]?.v),
+      ),
     )
   ) {
-    throw new Error('На листе «1» нет таблицы распила ЛДСП. Выберите заполненный бланк ДСП Комплект.')
+    throw new Error(
+      'Нужен бланк распила ЛДСП с единственным листом «1». Для дверей, фасадов и кухонь предусмотрены другие формы.',
+    )
   }
+  checkFooter(sheet)
   return sheet
 }
 
-// I runs along B. J runs along C. A single or mixed code does not identify a physical side.
-function edgePair(value: string) {
-  const code = /^(?:0|нет|[-–—])$/i.test(value) ? '' : value
-  const valid = /^[LDV]{0,2}$/.test(code)
-  const entries = valid ? (code.split('') as Edge[]) : []
-  return { valid, assumed: entries[0] !== entries[1], one: entries[0] ?? '', two: entries[1] ?? '' }
+// I runs along B, J along C. Accept explicit 'нет' and dashes as absence,
+// but never silently discard an unrecognised code.
+function edgePair(value: string, address: string) {
+  const code = noEdge.test(value) ? '' : value
+  if (!/^[LDV]{0,2}$/.test(code))
+    invalid(
+      address,
+      'Допустимы одна или две заглавные латинские буквы L, D, V без пробелов. Если кромки нет, оставьте поле пустым.',
+    )
+  const [one = '', two = ''] = code.split('') as Edge[]
+  return { code, one, two, assumed: one !== two }
+}
+
+// Plain rectangular details do not need sketches. Preserve the exact sides
+// in a human-readable G annotation when the two axis codes are ambiguous.
+const sidePattern = /^Кромка \[сверху ([LDV—]), снизу ([LDV—]), слева ([LDV—]), справа ([LDV—])\](?: · |$)/u
+function annotation(p: Cut) {
+  const { top, bottom, left, right } = p.edges
+  const sketch = p.needsSketch || needsDrawing(p)
+  const specify = p.edgeConfirmed && (top !== bottom || left !== right || !(top || left))
+  const sides = specify
+    ? `Кромка [сверху ${top || '—'}, снизу ${bottom || '—'}, слева ${left || '—'}, справа ${right || '—'}]`
+    : ''
+  const note = p.note.trim() ? 'Примечание · ' + p.note.trim() : ''
+  return [sketch ? 'Эскиз' : '', sides, note].filter(Boolean).join(' · ') || null
+}
+
+function readRemark(value: string, address: string) {
+  const sketch = /^эскиз(?:\s*·\s*|$)/iu
+  const body = value.replace(sketch, '')
+  const sides = sidePattern.exec(body)
+  if (!sides && /^кромка\s*\[/iu.test(body))
+    invalid(address, 'Проверьте обозначения четырёх сторон кромления.')
+  const rest = sides ? body.slice(sides[0].length) : body
+  const isNote = /^примечание\s*·/iu.test(rest)
+  const needsSketch = sketch.test(value) || (!isNote && operation.test(rest))
+  const isOperation = needsSketch || !!sides || isNote || /^в тон(?:\s|$)/iu.test(rest)
+  const note = isOperation ? rest.replace(/^примечание\s*·\s*/iu, '') : ''
+  return { needsSketch, isOperation, sides, note }
 }
 
 let importIndex = 0
 
-export function parseBook(bytes: Uint8Array, name: string): Cut[] {
+export function parseBook(bytes: Uint8Array, name: string, metadata?: { pack?: boolean }): Cut[] {
   const sheet = openSheet(bytes)
-  const val = (address: string) => text(sheet[address]?.v)
+  const val = (address: string) => readCell(sheet, address)
   if (
     /бланк заполнен для примера/.test(normalize(val('G22'))) &&
-    (/^blank_dsp\./i.test(name) || (/^r\s*500/i.test(val('G12')) && fiber.test(val('G19'))))
+    (/^blank_dsp\./i.test(name) || (/^r\s*500/i.test(val('G12')) && isFibre({ decor: val('G19') })))
   ) {
     throw new Error('В бланке остались учебные позиции. Удалите их или создайте новый заказ.')
   }
+  const pack = normalize(val('J8'))
+  if (pack && !['да', 'нет'].includes(pack)) invalid('J8', 'Укажите «ДА» или «НЕТ» для упаковки.')
   const key = ++importIndex
   const parts: Cut[] = []
-  let decor = val('G10'),
+  let decor = short(val('G10'), 'G10'),
     thickness = 0,
     edgeColor = ''
   function startGroup(label: string) {
@@ -82,45 +200,52 @@ export function parseBook(bytes: Uint8Array, name: string): Cut[] {
     edgeColor = ''
   }
   for (let row = first; row <= last; row++) {
-    const [a, b, c, qty, e, , g, h, i, j] = Array.from(columns, (l) => val(l + row))
-    const remark = normalize(g)
-    const isInstruction = row >= 22 && row <= 39 && instruction.test(remark)
-    const isOperation = operation.test(remark)
+    const [a, b, c, qty, e, f, g, h, i, j] = Array.from(columns, (l) => val(l + row))
+    const remark = readRemark(g, 'G' + row)
+    const isInstruction = row >= 22 && row <= 39 && instruction.test(normalize(g))
     // The sample form has pre-numbered empty lines. A or a heading alone is not a part.
-    if (![b, c, qty, e, val('F' + row), h, i, j].some(Boolean) && !isOperation) {
-      if (!isInstruction) startGroup(g)
+    if (![b, c, qty, e, f, h, i, j].some(Boolean) && !remark.isOperation) {
+      if (!isInstruction) startGroup(short(g, 'G' + row))
       continue
     }
-    if (!isInstruction && g && !isOperation && normalize(decor) !== remark) startGroup(g)
-    if (e) thickness = parseNumber(e)
-    if (h) edgeColor = h
-    const along = edgePair(i),
-      across = edgePair(j)
-    const assumed = along.assumed || across.assumed
+    if (!isInstruction && g && !remark.isOperation && normalize(decor) !== normalize(g))
+      startGroup(short(g, 'G' + row))
+    if (e) thickness = readThickness(e, decor, 'E' + row)
+    if (h) edgeColor = short(h, 'H' + row)
+    const along = edgePair(i, 'I' + row)
+    const across = edgePair(j, 'J' + row)
+    let edges: Cut['edges'] = { top: along.one, bottom: along.two, left: across.one, right: across.two }
+    if (remark.sides) {
+      const [top, bottom, left, right] = remark.sides.slice(1).map((s) => (s === '—' ? '' : (s as Edge)))
+      if (top + bottom !== along.code || left + right !== across.code)
+        invalid('G' + row, 'Указанные стороны не совпадают с кодами в I' + row + ' и J' + row + '.')
+      edges = { top, bottom, left, right }
+    }
+    const assumed = !remark.sides && (along.assumed || across.assumed)
     const problems: string[] = []
-    if (!along.valid) problems.push('Проверьте код кромки I' + row + ' «' + i + '».')
-    if (!across.valid) problems.push('Проверьте код кромки J' + row + ' «' + j + '».')
-    if (fiber.test(decor) || /мдф|mdf|фанера|стекло|зеркало|металл/iu.test(decor))
-      problems.push('Проверьте материал. Конструктор рассчитан на ЛДСП.')
-    const note = isOperation ? g.replace(/^(?:эскиз|примечание)\s*·\s*/iu, '').replace(/^эскиз$/iu, '') : ''
+    if (/мдф|mdf|фанера|стекло|зеркало|^металл$|хдф|hdf/iu.test(decor))
+      problems.push('Проверьте материал. Конструктор рассчитан на ЛДСП и оргалит.')
+    if (f) problems.push('Проверьте сложность в F' + row + '. Значение не переносится в новый бланк.')
+    const limit = stockLimits({ decor })
     parts.push({
       key: 'xls-' + key + '-' + row,
-      id: parseNumber(a),
-      b: parseNumber(b),
-      c: parseNumber(c),
-      qty: parseNumber(qty),
+      id: readNumber(a, 'A' + row, MAX_ID),
+      b: readNumber(b, 'B' + row, limit.b),
+      c: readNumber(c, 'C' + row, limit.c),
+      qty: readNumber(qty, 'D' + row, MAX_QTY),
       thickness,
       decor,
       edgeColor,
-      edges: { top: along.one, bottom: along.two, left: across.one, right: across.two },
-      edgeConfirmed: !!(i || j) && !assumed && along.valid && across.valid,
+      edges,
+      edgeConfirmed: !!remark.sides || (!!(i || j) && !assumed),
       holes: [],
-      needsSketch: isOperation && /эскиз|присадка|петл|фрезеровка|радиус|^[rр]\s*\d/iu.test(g),
-      note,
+      needsSketch: remark.needsSketch,
+      note: short(remark.note, 'G' + row),
       source: { book: name, row, assumed, unsupported: problems.join(' ') || undefined },
     })
   }
   if (!parts.length) throw new Error('В бланке нет заполненных позиций.')
+  if (metadata) metadata.pack = pack ? pack === 'да' : undefined
   return parts
 }
 
@@ -172,22 +297,23 @@ function paginate(parts: Cut[], customer: Customer) {
   for (const groups of books.values()) {
     let page: Page | undefined
     let row = first
-    for (const group of groups.values()) {
+    // The sample form uses a literal Оргалит heading inside G11:G40.
+    // Its area calculation treats everything below that marker as fibreboard.
+    const sorted = Array.from(groups.values()).sort((a, b) => Number(isFibre(a[0])) - Number(isFibre(b[0])))
+    for (const group of sorted) {
       for (const [index, p] of group.entries()) {
-        if (!page || row + (index === 0 ? 2 : 0) > last) {
+        const headers = isFibre(p) ? (p.decor === 'Оргалит' ? ['Оргалит'] : ['Оргалит', p.decor]) : [p.decor]
+        if (!page || row + (index === 0 ? 1 + headers.length : 0) > last) {
           page = newPage(customer)
           pages.push(page)
           row = first
-          page.rows[9][6] = p.decor
+          if (!isFibre(p)) page.rows[9][6] = p.decor
+          else for (const caption of headers) page.rows[row++ - 1][6] = caption
         } else if (index === 0) {
           row++ // separator
-          page.rows[row - 1][6] = p.decor
-          row++
+          for (const caption of headers) page.rows[row++ - 1][6] = caption
         }
         const { top, bottom, left, right } = p.edges
-        const hasSketch = p.needsSketch || needsDrawing(p)
-        const note = p.note.trim()
-        const g = hasSketch ? 'Эскиз' + (note ? ' · ' + note : '') : note ? 'Примечание · ' + note : null
         page.rows[row - 1] = [
           p.id || null,
           p.b || null,
@@ -195,7 +321,7 @@ function paginate(parts: Cut[], customer: Customer) {
           p.qty || null,
           p.thickness || null,
           null,
-          g,
+          annotation(p),
           p.edgeColor || null,
           top + bottom || null,
           left + right || null,
@@ -213,7 +339,7 @@ function serialize({ rows, parts }: Page): Uint8Array {
   const totals = { pieces: 0, area: 0, fiber: 0, D: 0, L: 0, V: 0 }
   for (const p of parts) {
     totals.pieces += p.qty
-    totals[fiber.test(p.decor) ? 'fiber' : 'area'] += p.b * p.c * p.qty
+    totals[isFibre(p) ? 'fiber' : 'area'] += p.b * p.c * p.qty
     for (const side of ['top', 'right', 'bottom', 'left'] as const) {
       const edge = p.edges[side]
       if (edge) totals[edge] += (side === 'top' || side === 'bottom' ? p.b : p.c) * p.qty
@@ -250,6 +376,23 @@ function serialize({ rows, parts }: Page): Uint8Array {
 /** New BIFF8 files. Never copy unknown formulas, VBA streams or contacts from an input workbook. */
 export function writeBooks(parts: Cut[], customer: Customer): { name: string; bytes: Uint8Array }[] {
   if (!parts.length) throw new Error('Добавьте хотя бы одну деталь.')
+  for (const [index, p] of parts.entries()) {
+    const limit = stockLimits(p)
+    const address = 'Позиция ' + (index + 1)
+    const guard = (value: number, max: number, label: string) => {
+      if (!Number.isSafeInteger(value) || value <= 0 || value > max)
+        invalid(address, label + ' — целое число от 1 до ' + max + '.')
+    }
+    guard(p.id, MAX_ID, 'Номер')
+    guard(p.b, limit.b, 'Размер 1')
+    guard(p.c, limit.c, 'Размер 2')
+    guard(p.qty, MAX_QTY, 'Количество')
+    if (!validThickness(p)) invalid(address, 'Проверьте толщину материала.')
+    for (const side of ['top', 'bottom', 'left', 'right'] as const) {
+      if (!['', 'L', 'D', 'V'].includes(p.edges[side])) invalid(address, 'Проверьте обозначения кромки.')
+    }
+    for (const value of [p.decor, p.edgeColor, p.note]) short(value, address)
+  }
   return paginate(parts, customer).map((page, i) => ({
     name: 'Распил — часть ' + (i + 1) + '.xls',
     bytes: serialize(page),

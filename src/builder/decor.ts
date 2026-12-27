@@ -1,0 +1,205 @@
+// Артикул, поверхность и толщины из колонок B, D–G прайса по распилу от 01.11.2026.
+// Пустая группа означает, что есть только ЛМДФ. Склейку 32 мм проверяем как два листа 16.
+const groups: [number[], string[]][] = [
+  [
+    [8, 16, 25],
+    [
+      'W1000 ST9',
+      'W1100 ST9',
+      'W1200 ST9',
+      'W960 SM',
+      'W960 ST7',
+      'H1113 ST10',
+      'H1145 ST10',
+      'H1199 ST12',
+      'H1223 ST19',
+      'H1225 ST12',
+      'H1242 ST10',
+      'H1277 ST9',
+      'H1303 ST12',
+      'H1307 ST19',
+      'H1312 ST10',
+      'H1313 ST10',
+      'H1316 ST17',
+      'H1318 ST10',
+      'H1330 ST10',
+      'H1362 ST12',
+      'H1399 ST10',
+      'H1401 ST22',
+      'H1487 ST22',
+      'H1636 ST12',
+      'H1708 ST17',
+      'H1710 ST10',
+      'H1714 ST19',
+      'H1715 ST12',
+      'H1732 ST9',
+      'H1910 ST9',
+      'H2033 ST10',
+      'H3003 ST19',
+      'H3012 ST22',
+      'H3043 ST12',
+      'H305 ST12',
+      'H309 ST12',
+      'H3131 ST12',
+      'H3133 ST12',
+      'H3146 ST19',
+      'H3156 ST12',
+      'H3157 ST12',
+      'H3170 ST12',
+      'H3190 ST19',
+      'H3195 ST19',
+      'H3197 ST19',
+      'H3198 ST19',
+      'H3303 ST10',
+      'H3322 ST17',
+      'H3331 ST10',
+      'H3395 ST12',
+      'H3398 ST12',
+      'H3430 ST22',
+      'H3433 ST22',
+      'H3450 ST22',
+      'H3700 ST10',
+      'H3702 ST10',
+      'H3710 ST12',
+      'H3730 ST10',
+      'H3734 ST9',
+      'H3786 ST19',
+      'H3787 ST19',
+      'H3840 ST9',
+      'H3860 ST9',
+      'H7586 ST17',
+      'AU321 ST9',
+      'AU525 ST9',
+      'U104 ST9',
+      'U113 ST9',
+      'U115 ST9',
+      'U156 ST9',
+      'U201 ST9',
+      'U211 ST9',
+      'U216 ST9',
+      'U220 ST9',
+      'U222 ST9',
+      'U250 ST9',
+      'U669 ST9',
+      'U702 ST9',
+      'U705 ST9',
+      'U707 ST9',
+      'U708 ST9',
+      'U727 ST9',
+      'U732 ST9',
+      'U740 ST9',
+      'U748 ST9',
+      'U750 ST9',
+      'U763 ST9',
+      'U775 ST9',
+      'U780 ST9',
+      'U788 ST9',
+      'U899 ST9',
+      'U960 ST9',
+      'U961 ST7',
+      'U963 ST9',
+      'U968 ST9',
+      'U999 ST7',
+      'F186 ST9',
+      'F187 ST9',
+      'F235 ST10',
+      'F323 ST20',
+      'F416 ST10',
+      'F528 ST20',
+      'F765 ST20',
+    ],
+  ],
+  [
+    [],
+    [
+      'W1000 ST38',
+      'H1142 ST36',
+      'H1176 ST37',
+      'H1180 ST37',
+      'H1181 ST37',
+      'H1250 ST36',
+      'H1344 ST32',
+      'H1346 ST32',
+      'H1367 ST40',
+      'H1369 ST40',
+      'H1385 ST40',
+      'H1386 ST40',
+      'H3154 ST36',
+      'H3176 ST37',
+      'H3309 ST28',
+      'H3317 ST28',
+      'H3325 ST28',
+      'H3359 ST32',
+      'U998 ST38',
+    ],
+  ],
+  [
+    [16],
+    [
+      'W960 SM ВЛ',
+      'AU125 ST9',
+      'AU163 ST9',
+      'AU311 ST9',
+      'AU325 ST9',
+      'AU350 ST9',
+      'AU599 ST9',
+      'AU630 ST9',
+      'AU638 ST9',
+      'AU665 ST9',
+      'AU699 ST9',
+      'AU818 ST9',
+      'U125 ST9',
+      'U335 ST9',
+      'U502 ST9',
+      'U540 ST9',
+      'U636 ST9',
+      'U638 ST9',
+      'U665 ST9',
+      'U708 ST9 ВЛ',
+      'U741 ST9',
+      'U755 ST9',
+      'U767 ST9',
+      'U830 ST9',
+      'AF800 ST9',
+      'F206 ST9',
+      'F243 ST10',
+      'F433 ST10',
+      'F685 ST10',
+    ],
+  ],
+  [
+    [16, 25],
+    ['AU504 ST9', 'U604 ST9'],
+  ],
+]
+const codes = new Map(groups.flatMap(([sizes, names]) => names.map((name) => [name, sizes] as const)))
+export function availableDecors(thickness: number) {
+  const t = thickness === 32 ? 16 : thickness
+  return Array.from(codes)
+    .filter(([, sizes]) => sizes.includes(t))
+    .map(([k]) => k.replace(' ВЛ', ' влагостойкий'))
+    .sort()
+}
+export function decorProblem(value: string, thickness: number) {
+  const label = value.toUpperCase()
+  const found = label.match(
+    /(?:^|[^A-ZА-ЯЁ0-9])((?:A?[UWF]|H|Н)\s*\d{3,5})(?:\s*[-/]?\s*(ST\s*\d{1,2}|SM))?(?![0-9])/u,
+  )
+  if (!found) return ''
+  const code = found[1].replace('Н', 'H').replace(/\s/g, '')
+  const surface = found[2]?.replace(/\s/g, '')
+  const resistant = label.includes('ВЛАГОСТ')
+  const entries = Array.from(codes).filter(([key]) => key.startsWith(code + ' '))
+  const matches = entries.filter(
+    ([key]) => (!surface || key.split(' ')[1] === surface) && key.endsWith(' ВЛ') === resistant,
+  )
+  if (!matches.length)
+    return 'Такого сочетания артикула и поверхности нет в проверенном прайсе. Уточните декор.'
+  if (!surface && matches.length > 1)
+    return 'Для ' + code + ' есть разные поверхности. Выберите код структуры.'
+  if (!matches.some(([, sizes]) => sizes.length))
+    return 'В прайсе этот декор есть только на ЛМДФ. Уточните материал.'
+  if (!matches.some(([, sizes]) => sizes.includes(thickness === 32 ? 16 : thickness)))
+    return 'В прайсе нет этого декора для выбранной толщины. Уточните наличие.'
+  return ''
+}

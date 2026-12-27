@@ -1,0 +1,118 @@
+/* All distances below are millimetres. CSS interpolates these inputs, so the
+   board, centres and excess area share one scale even during a size change. */
+@property --cb-b {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+@property --cb-c {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
+}
+@property --cb-far-x {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --cb-far-y {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --cb-x {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --cb-y {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --cb-diameter {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
+.cb-sheet {
+  overflow-x: clip;
+  overflow-clip-margin: 10px;
+}
+.cb-box {
+  --cb-max-x: max(var(--cb-b), var(--cb-far-x));
+  --cb-max-y: max(var(--cb-c), var(--cb-far-y));
+  --cb-w: calc(100% * var(--cb-b) / var(--cb-max-x));
+  --cb-h: calc(100% * var(--cb-c) / var(--cb-max-y));
+  width: min(100%, 100cqh * var(--cb-max-x) / var(--cb-max-y));
+  height: min(100%, 100cqw * var(--cb-max-y) / var(--cb-max-x));
+}
+.cb-board {
+  width: var(--cb-w);
+  height: var(--cb-h);
+  container: cb-panel / size;
+}
+@container cb-panel (width < 135px) or (height < 68px) {
+  .cb-board .cb-direction {
+    display: none;
+  }
+}
+.cb-bore {
+  left: min(100%, 100% * var(--cb-x) / var(--cb-max-x));
+  top: min(100%, 100% * var(--cb-y) / var(--cb-max-y));
+}
+.cb-bore span {
+  width: clamp(7px, 100cqw * var(--cb-diameter) / var(--cb-max-x), 82px);
+}
+.cb-overflow::before,
+.cb-overflow::after {
+  content: '';
+  position: absolute;
+  background: repeating-linear-gradient(125deg, #fff1eb 0 6px, #ecac9d 7px 8px, #fff1eb 9px);
+}
+.cb-overflow::before {
+  inset: 0 0 0 var(--cb-w);
+  box-shadow: inset 1px 0 #b53a1a;
+}
+.cb-overflow::after {
+  inset: var(--cb-h) auto 0 0;
+  width: var(--cb-w);
+  box-shadow: inset 0 1px #b53a1a;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Cancel any running transition before placing a hole on the final scale. */
+  .cb-box[data-placing],
+  .cb-box[data-placing] .cb-bore {
+    transition: none;
+  }
+  .cb-box:not([data-placing]),
+  .cb-box:not([data-placing]) .cb-bore {
+    transition-duration: 260ms;
+    transition-timing-function: cubic-bezier(0.25, 0.72, 0.28, 1);
+    transition-property: --cb-b, --cb-c, --cb-far-x, --cb-far-y;
+  }
+  .cb-box:not([data-placing]) .cb-bore {
+    transition-property: --cb-x, --cb-y, --cb-diameter;
+  }
+  .cb-bore {
+    animation: cb-bore-in 180ms ease-out;
+  }
+  .cb-side span,
+  .cb-bore span {
+    transition:
+      background-color 160ms ease,
+      box-shadow 160ms ease,
+      outline-offset 160ms ease;
+  }
+}
+
+@keyframes cb-bore-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

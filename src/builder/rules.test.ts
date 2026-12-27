@@ -44,7 +44,7 @@ describe('Размеры распила и кромки', () => {
     expect(finished(part({ edges })).c).toBe(326)
     expect(check({ edges })[0].field).toBe('edge')
     expect(finished(part({ edges, thickness: 32 })).c).toBe(328)
-    expect(check({ edges, thickness: 32 })).toEqual([])
+    expect(check({ edges, thickness: 32 })[0].title).toContain('наличие')
   })
   it('различает пустой ответ, неподтверждённую сторону и явное отсутствие кромок', () => {
     expect(check({})).toEqual([])
@@ -115,7 +115,7 @@ describe('Присадка', () => {
     expect(check({ holes: [hole(12, 21), hole(12, 85), hole(102, 68)] })).toEqual([])
     expect(check({ holes: [hole(12, 21), hole(12, 83)] })[0].title).toContain('шаг')
     const hinge = { diameter: 35, depth: 12 }
-    expect(check({ holes: [hole(24, 30, hinge), hole(24, 180, hinge)] })).toEqual([])
+    expect(check({ holes: [hole(22.5, 30, hinge), hole(22.5, 180, hinge)] })).toEqual([])
   })
   it('для торца учитывает только соответствующую координату и глубину', () => {
     const left = hole(0, 32, { kind: 'left', depth: 34 })
@@ -133,7 +133,7 @@ describe('Присадка', () => {
     expect(check({ holes: [end, { ...face, x: 34 }] })).toEqual([])
     expect(check({ holes: [hole(24, 40, { depth: 0 })] })).toEqual([])
     expect(check({ holes: [hole(24, 40, { depth: 18 })] })[0].level).toBe('error')
-    expect(check({ holes: [hole(24, 40, { diameter: 7 })] })[0].level).toBe('ask')
+    expect(check({ holes: [hole(24, 40, { diameter: 7 })] })[0].level).toBe('error')
   })
   it('находит дубли и пересечения на одной плоскости', () => {
     expect(check({ holes: [hole(22, 67), hole(22, 67)] })[0].title).toContain('совпадают')

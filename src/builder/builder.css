@@ -1244,3 +1244,54 @@ dialog::backdrop {
     transition: none !important;
   }
 }
+
+/* Field validation stays adjacent to the affected input. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.cb-field .invalid,
+.cb-field [aria-invalid='true']:is(select, input[type='text']) {
+  border-color: var(--err);
+  outline-color: var(--err);
+}
+.cb-field .field-error {
+  color: var(--err);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.cb-field > span,
+.cb-pair {
+  min-width: 0;
+}
+.cb-form select {
+  text-overflow: ellipsis;
+}
+.cb-form .hint a,
+.cb-inner .hint a {
+  color: var(--dark);
+  text-underline-offset: 3px;
+}
+
+.references nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.references a {
+  color: var(--dark);
+  padding-block: 3px;
+  text-underline-offset: 3px;
+}
+.canvas-hint.danger {
+  color: var(--err);
+  height: auto;
+}

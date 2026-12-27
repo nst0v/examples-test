@@ -95,7 +95,7 @@ describe('Бланк распила', () => {
         [],
         [null, null, null, null, null, null, 'Белый'],
         [3, 976, 300, 1],
-        [4, 222, 210, 1, 16, null, null, null, 'Д', 'LD'],
+        [4, 222, 210, 1, 16, null, null, null, 'D', 'LD'],
         [5, 230, 200, 1, null, null, null, null, 'нет', '-'],
       ]),
       'детали.xlsx',
@@ -109,7 +109,10 @@ describe('Бланк распила', () => {
       source: { assumed: true },
     })
     expect(parts[2]).toMatchObject({ thickness: 0, decor: 'Белый', edgeConfirmed: false, edgeColor: '' })
-    expect(parts[3].source?.unsupported).toContain('I16')
+    expect(parts[3]).toMatchObject({
+      edgeConfirmed: false,
+      edges: { top: 'D', bottom: '', left: 'L', right: 'D' },
+    })
     expect(parts[4]).toMatchObject({
       thickness: 16,
       edgeConfirmed: true,
@@ -161,7 +164,11 @@ describe('Бланк распила', () => {
         needsSketch: true,
       })
       expect(parts.find((p) => p.id === 26)).toMatchObject({ thickness: 0, edgeConfirmed: false })
-      const files = writeBooks(parts, customer)
+      expect(() => writeBooks(parts, customer)).toThrow(/толщину/)
+      const files = writeBooks(
+        parts.map((p) => (p.id === 26 ? { ...p, thickness: 16 } : p)),
+        customer,
+      )
       expect(files).toHaveLength(2)
       expect(files.flatMap((x) => parseBook(x.bytes, x.name)).map((p) => p.id)).toEqual(
         parts.map((p) => p.id),
@@ -170,11 +177,215 @@ describe('Бланк распила', () => {
   )
 })
 
-it('отмечает эскиз при разной кромке на противоположных сторонах', () => {
-  const p = cut()
-  p.edges.top = ''
-  const [book] = writeBooks([p], customer)
-  const [loaded] = parseBook(book.bytes, 'образец.xls')
-  expect(loaded.edgeConfirmed).toBe(false)
-  expect(loaded.needsSketch).toBe(true)
+describe('Границы и сохранность данных', () => {
+  it('сохраняет точные стороны без лишнего эскиза и не путает примечание с отметкой сверления', () => {
+    const p = cut()
+    p.edges = { top: '', bottom: 'D', left: 'D', right: 'L' }
+    p.note = 'Эскиз · полка'
+    const [book] = writeBooks([p], { ...customer, pack: false })
+    const meta: { pack?: boolean } = {}
+    const [loaded] = parseBook(book.bytes, 'образец.xls', meta)
+    expect(meta.pack).toBe(false)
+    expect(loaded).toMatchObject({ edgeConfirmed: true, edges: p.edges, needsSketch: false, note: p.note })
+    const sheet = read(book.bytes, { type: 'array' }).Sheets['1']
+    expect(sheet.I11.v).toBe('D')
+    expect(sheet.J11.v).toBe('DL')
+    expect(sheet.G11.v).toContain('снизу D')
+    expect(() =>
+      parseBook(workbook([[1, 400, 300, 1, 16, null, sheet.G11.v, null, 'DD', 'DL']]), 'изм.xls'),
+    ).toThrow(/G11/)
+  })
+
+  it('различает неуказанную и подтверждённую обработку торцов и сохраняет примечание с отверстием', () => {
+    const p = cut()
+    p.edges = { top: '', bottom: '', left: '', right: '' }
+    p.note = 'Верхняя полка'
+    p.needsSketch = true
+    const [book] = writeBooks([p, { ...p, id: 2, edgeConfirmed: false }], customer)
+    const [known, unknown] = parseBook(book.bytes, book.name)
+    expect(known).toMatchObject({ needsSketch: true, note: p.note, edgeConfirmed: true, edges: p.edges })
+    expect(unknown.edgeConfirmed).toBe(false)
+  })
+
+  it('принимает целые на границе и числа с тысячными разделителями, не теряет незаполненные поля или дубликаты', () => {
+    const parts = parseBook(
+      workbook([
+        ['9 999', '2\u00a0770', '2\u202f040,000', '9 999', 32, null, null, 'в тон', 'VV', 'VV'],
+        [9999, 1, 1, 1],
+        [null, 1, null, 1],
+      ]),
+      'r.xlsx',
+    )
+    expect(parts[0]).toMatchObject({ id: 9999, b: 2770, c: 2040, qty: 9999, thickness: 32 })
+    expect(parts[1]).toMatchObject({ id: 9999, b: 1, c: 1, qty: 1, thickness: 32 })
+    expect(parts[2]).toMatchObject({ id: 0, b: 1, c: 0, qty: 1, thickness: 32 })
+    expect(() => writeBooks(parts, customer)).toThrow('Позиция 3')
+  })
+
+  it.each(['biff8', 'xlsx'] as const)(
+    'проверяет каждое числовое поле в %s и указывает адрес ячейки',
+    (type) => {
+      const row = [1, 500, 500, 1, 16]
+      for (const [col, bad] of [
+        [0, [0, 10000, '1,1']],
+        [1, [0, -1, '+1', 2771, '500 мм', '5e2', '10 20', '1.000000000000000001', true]],
+        [2, [2041, '1.2', '−2', '1.000,00']],
+        [3, [10000, '0,0', '9999999999999999999', 'NaN', '1/2']],
+        [4, [0, 3.2, 999, 41, '16 мм', '1e1']],
+      ] as const) {
+        for (const value of bad) {
+          const cells: unknown[] = [...row]
+          cells[col] = value
+          expect(() => parseBook(workbook([cells], type), 'r.xls')).toThrow('ABCDE'[col] + '11')
+        }
+      }
+    },
+  )
+  it('не считает дату, процент и формулу размерами', () => {
+    for (const cell of [
+      { t: 'n', v: 100, z: '0%' },
+      { t: 'n', v: 100, z: 'd/m/yy' },
+      { t: 'n', v: 100, f: '50+50' },
+      { t: 'e', v: 7 },
+    ]) {
+      const doc = read(workbook([[1, 100, 100, 1, 16]]), { type: 'array' })
+      doc.Sheets['1'].B11 = cell
+      const bytes = new Uint8Array(write(doc, { type: 'array', bookType: 'xlsx' }))
+      expect(() => parseBook(bytes, 'r.xlsx')).toThrow('B11')
+    }
+  })
+
+  it('отклоняет посторонние символы в кодах кромки, включая кириллицу и пробелы между буквами', () => {
+    for (const code of ['D D', 'ДД', 'в', 'dv', 'L/L', '0', 'D2', 'DDV', 'd', 'Д', 'D\u200b']) {
+      expect(() => parseBook(workbook([[1, 500, 200, 1, 16, null, null, 'в тон', code]]), 'r.xlsx')).toThrow(
+        'I11',
+      )
+    }
+    expect(() =>
+      parseBook(workbook([[1, 500, 200, 1, 16, null, null, 'в тон', 'DD', 'LLU']]), 'r.xlsx'),
+    ).toThrow('J11')
+    expect(
+      parseBook(workbook([[1, 500, 200, 1, 16, null, null, 'в тон', ' DD ', 'LL']]), 'r.xlsx')[0].edges,
+    ).toEqual({ top: 'D', bottom: 'D', left: 'L', right: 'L' })
+  })
+
+  it('не отбрасывает вставленные строки, включая позиции за итогами', () => {
+    for (const index of [30, 39, 300]) {
+      const rows = Array.from({ length: index + 1 }, (_, i) =>
+        i === 0 || i === index ? [i + 1, 500, 300, 2, 16] : [],
+      )
+      expect(() => parseBook(workbook(rows), 'r.xlsx')).toThrow(/40/)
+    }
+  })
+
+  it('учитывает ДВПО 3,2 мм с разделителем и отдельными итогами, включая начало второй книги', () => {
+    const [p, q] = parseBook(
+      workbook([
+        [null, null, null, null, null, null, 'Оргалит'],
+        [1, 2715, 1670, 3, null, null, 'в тон Акация лейкленд светл.'],
+        [2, 2715, 1670, 1, '3,20', null, 'в тон Белый'],
+      ]),
+      'r.xlsx',
+    )
+    expect(p).toMatchObject({ decor: 'Оргалит', thickness: 0, note: 'в тон Акация лейкленд светл.' })
+    expect(q).toMatchObject({ decor: 'Оргалит', thickness: 3.2, note: 'в тон Белый' })
+    const panels = Array.from({ length: 31 }, (_, i) => ({ ...q, id: i + 1 }))
+    const [book, next] = writeBooks(panels, customer)
+    const sheet = read(book.bytes, { type: 'array' }).Sheets['1']
+    expect(sheet.G11.v).toBe('Оргалит')
+    expect(sheet.H41.v).toBe(0)
+    expect(sheet.H42.v).toBe((29 * 2715 * 1670) / 1e6)
+    expect(parseBook(book.bytes, book.name)).toHaveLength(29)
+    expect(parseBook(next.bytes, next.name)).toHaveLength(2)
+    const [mixed] = writeBooks([{ ...q, decor: 'ДВПО белый', source: undefined }, cut()], customer)
+    expect(parseBook(mixed.bytes, mixed.name).map((p) => p.decor)).toEqual(['Дуб', 'ДВПО белый'])
+    for (const [b, c, e, col] of [
+      [2716, 1670, 3.2, 'B'],
+      [2715, 1671, 3.2, 'C'],
+      [500, 200, 16, 'E'],
+      [500, 200, 0, 'E'],
+    ] as const)
+      expect(() => parseBook(workbook([[1, b, c, 1, e, null, 'ДВПО']]), 'r.xlsx')).toThrow(col + '11')
+  })
+
+  it('повторно проверяет числа перед записью файла даже при обходе формы', () => {
+    for (const invalid of [
+      { b: 0 },
+      { b: 2771 },
+      { c: -1 },
+      { c: 2041 },
+      { id: NaN },
+      { id: 10000 },
+      { qty: Infinity },
+      { qty: 1.5 },
+      { qty: 10000 },
+      { thickness: 0 },
+      { thickness: 25.5 },
+      { decor: 'ДВП', thickness: 3.2, b: 2716 },
+    ]) {
+      expect(() => writeBooks([{ ...cut(), ...invalid }], customer)).toThrow('Позиция 1')
+    }
+  })
+
+  it.skipIf(!existsSync('data/blank_dsp.xls'))('отклоняет учебный бланк и другие формы', () => {
+    for (const file of [
+      'blank_dsp.xls',
+      'blank_pokraska_mdf.xls',
+      'blank-zakaza-dveri-kupe.xls',
+      'price_kuhni.xls',
+    ]) {
+      if (!existsSync('data/' + file)) continue
+      const bytes = new Uint8Array(readFileSync('data/' + file))
+      expect(() => parseBook(bytes, file)).toThrow(/учебные|бланк/)
+    }
+  })
+})
+
+describe('Проверка вариантов бланка', () => {
+  it('сохраняет все варианты обработки четырёх торцов для стандартных плит', () => {
+    const options = [
+      [16, ['', 'D', 'L']],
+      [25, ['', 'D']],
+      [32, ['', 'V']],
+    ] as const
+    const parts: Cut[] = []
+    for (const [thickness, codes] of options) {
+      for (const top of codes)
+        for (const bottom of codes)
+          for (const left of codes)
+            for (const right of codes)
+              parts.push({
+                ...cut(parts.length + 1),
+                thickness,
+                edges: { top, bottom, left, right },
+                note: 'Заметка',
+              })
+    }
+    const loaded = writeBooks(parts, customer).flatMap((book) => parseBook(book.bytes, book.name))
+    expect(loaded).toHaveLength(113)
+    for (const [i, p] of parts.entries())
+      expect(loaded[i]).toMatchObject({
+        id: p.id,
+        edgeConfirmed: true,
+        edges: p.edges,
+        note: p.note,
+        thickness: p.thickness,
+        needsSketch: false,
+      })
+  })
+
+  it('не заменяет некорректную упаковку и слишком длинные поля другими значениями', () => {
+    const doc = read(workbook([[1, 400, 300, 1, 16]]), { type: 'array' })
+    const sheet = doc.Sheets['1']
+    sheet.J8 = { t: 's', v: '???' }
+    sheet['!ref'] = 'A8:J11'
+    const bytes = new Uint8Array(write(doc, { type: 'array', bookType: 'xlsx' }))
+    expect(() => parseBook(bytes, 'r.xlsx')).toThrow('J8')
+    const long = 'а'.repeat(181)
+    expect(() => parseBook(workbook([[1, 400, 300, 1, 16, null, long]]), 'r.xlsx')).toThrow('G11')
+    expect(() => parseBook(workbook([[1, 400, 300, 1, 16, null, null, long]]), 'r.xlsx')).toThrow('H11')
+    expect(() => parseBook(workbook([[1, 400, 300, 1, 16, null, 'Кромка [сверху @@]']]), 'r.xlsx')).toThrow(
+      'G11',
+    )
+  })
 })

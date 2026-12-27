@@ -2,8 +2,26 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Trash2, Plus, MousePointer2, X } from 'lucide-react'
 import type { Cut, Edge, Hole, Side } from './types'
 import { sides } from './types'
-import { finished } from './rules'
-import { sideTitle, edgeTitle, fmt, ring, decors, samples, face, type Step } from './base'
+import {
+  availableEdges,
+  canBand,
+  finished,
+  isFibre,
+  MAX_HOLES,
+  MAX_TEXT,
+  MAX_ID,
+  MAX_QTY,
+  narrow,
+  sheetThicknesses,
+  stockLimits,
+  validThickness,
+} from './limits'
+import { availableDecors } from './decor'
+import { drillTypes, holeBounds } from './drills'
+import { firstDrill, drillConfig, placeDrill } from './placement'
+import { textProblem } from './fields'
+import { Num, Text } from './Inputs'
+import { sideTitle, edgeTitle, fmt, ring, decors, samples, type Step } from './base'
 
 export function Modal({
   title,
@@ -45,79 +63,9 @@ export function Modal({
   )
 }
 
-export function Num({
-  title,
-  value,
-  edit,
-  unit = 'мм',
-  decimal = false,
-}: {
-  title: string
-  value: number
-  edit: (n: number) => void
-  unit?: string
-  decimal?: boolean
-}) {
-  const [txt, setTxt] = useState(value ? fmt(value) : '')
-  const ref = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (document.activeElement !== ref.current || Number(txt.replace(',', '.')) !== value)
-      setTxt(value ? fmt(value) : '')
-  }, [value])
-  return (
-    <label className="cb-field">
-      <span>{title}</span>
-      <div className="cb-input">
-        <input
-          aria-label={title}
-          inputMode={decimal ? 'decimal' : 'numeric'}
-          autoComplete="off"
-          ref={ref}
-          value={txt}
-          placeholder="—"
-          onFocus={(e) => e.target.select()}
-          onBlur={() => setTxt(value ? fmt(value) : '')}
-          onChange={(e) => {
-            const next = e.target.value.replace('.', ',')
-            if (!(decimal ? /^[0-9]{0,4}(,[0-9]{0,2})?$/ : /^[0-9]{0,5}$/).test(next)) return
-            setTxt(next)
-            edit(Number(next.replace(',', '.')) || 0)
-          }}
-        />
-        <small>{unit}</small>
-      </div>
-    </label>
-  )
-}
-export function Text({
-  title,
-  value,
-  edit,
-  hint = '',
-  len = 180,
-}: {
-  title: string
-  value: string
-  edit: (v: string) => void
-  hint?: string
-  len?: number
-}) {
-  return (
-    <label className="cb-field">
-      <span>{title}</span>
-      <input
-        aria-label={title}
-        type="text"
-        value={value}
-        onChange={(e) => edit(e.target.value)}
-        maxLength={len}
-        placeholder={hint}
-      />
-    </label>
-  )
-}
 type Props = {
   p: Cut
+  numberIssue?: string
   step: Step
   side: Side
   setSide: (s: Side) => void
@@ -131,6 +79,7 @@ type Props = {
 }
 export function Controls({
   p,
+  numberIssue,
   step,
   side,
   setSide,
@@ -143,38 +92,124 @@ export function Controls({
   finish,
 }: Props) {
   const size = finished(p)
+  const limits = stockLimits(p)
+  const fibre = p.thickness === 3.2 || (isFibre(p) && p.thickness === 0)
+  const colour = fibre ? p.decor.replace(/(?:оргалит|двпо?)\s*[·-]?\s*/iu, '').trimStart() : p.decor
+  const [more, setMore] = useState(false)
+  const [materialTip, setTip] = useState('')
+  useEffect(() => setTip(''), [p.decor, p.thickness])
+  useEffect(() => {
+    if (numberIssue) setMore(true)
+  }, [numberIssue])
+  const thicknessValue = fibre && p.thickness === 0 ? 3.2 : p.thickness
+  const chooseThickness = (value: string) => {
+    const thickness = Number(value)
+    if (thickness === 3.2) {
+      if (!isFibre(p) && ('Оргалит · ' + p.decor).length > MAX_TEXT) {
+        setTip(
+          'Сократите название до ' +
+            (MAX_TEXT - 'Оргалит · '.length) +
+            ' символов, чтобы добавить пометку «Оргалит».',
+        )
+        return
+      }
+      update({
+        thickness,
+        decor: isFibre(p) ? p.decor : 'Оргалит' + (p.decor ? ' · ' + p.decor : ''),
+        ...(!sides.some((s) => p.edges[s]) ? { edgeConfirmed: true } : {}),
+      })
+    } else if (sheetThicknesses.some((v) => v === thickness)) {
+      update({
+        thickness,
+        ...(fibre
+          ? { decor: p.decor.replace(/(?:оргалит|двпо?)\s*[·-]?\s*/iu, '').trim(), edgeConfirmed: false }
+          : {}),
+      })
+    }
+  }
   if (step === 'size')
     return (
       <>
         <div className="cb-form">
           <div className="cb-pair">
-            <Num title="Длина распила" value={p.b} edit={(b) => update({ b })} />
-            <Num title="Ширина распила" value={p.c} edit={(c) => update({ c })} />
+            <Num title="Длина распила" min={1} max={limits.b} value={p.b} edit={(b) => update({ b })} />
+            <Num title="Ширина распила" min={1} max={limits.c} value={p.c} edit={(c) => update({ c })} />
           </div>
           <div className="cb-pair">
-            <Num title="Толщина плиты" value={p.thickness} edit={(thickness) => update({ thickness })} />
-            <Num title="Количество" unit="шт." value={p.qty} edit={(qty) => update({ qty })} />
-          </div>
-          <Text
-            title="Цвет или артикул ЛДСП"
-            value={p.decor}
-            edit={(decor) => update({ decor })}
-            hint="Введите название декора"
-          />
-          <div className="cb-swatches" role="group" aria-label="Примеры декоров">
-            {decors.map((d) => (
-              <button
-                key={d}
-                title={d}
-                className={'cb-swatch cb-' + samples(d)}
-                aria-label={d}
-                aria-pressed={p.decor === d}
-                onClick={() => update({ decor: d })}
+            <label className="cb-field">
+              <span>Толщина плиты</span>
+              <select
+                aria-label="Толщина плиты"
+                value={thicknessValue}
+                aria-invalid={!validThickness(p)}
+                onChange={(e) => chooseThickness(e.target.value)}
               >
-                {p.decor === d && <Check size={18} />}
-              </button>
-            ))}
+                {!validThickness(p) && (
+                  <option value={p.thickness} disabled>
+                    {p.thickness ? fmt(p.thickness) + ' мм · проверить' : 'Выберите'}
+                  </option>
+                )}
+                {sheetThicknesses.map((mm) => (
+                  <option key={mm} value={mm}>
+                    {mm} мм
+                  </option>
+                ))}
+                <option value={3.2}>ДВПО 3,2</option>
+              </select>
+            </label>
+            <Num
+              title="Количество"
+              min={1}
+              max={MAX_QTY}
+              unit="шт."
+              value={p.qty}
+              edit={(qty) => update({ qty })}
+            />
           </div>
+          {p.thickness === 32 && <p className="hint">Склейка двух плит по 16 мм.</p>}
+          {materialTip && (
+            <p className="hint warn" role="alert">
+              {materialTip}
+            </p>
+          )}
+          <Text
+            title={fibre ? 'Цвет ДВПО' : 'Цвет или артикул ЛДСП'}
+            list={fibre ? undefined : 'egger-finishes'}
+            problem={p.decor ? textProblem(p.decor) : ''}
+            len={fibre ? MAX_TEXT - 'Оргалит · '.length : MAX_TEXT}
+            value={colour}
+            edit={(text) => update({ decor: fibre ? 'Оргалит' + (text ? ' · ' + text : '') : text })}
+            hint={fibre ? 'Укажите цвет' : 'Введите название декора'}
+          />
+          {!fibre && (
+            <datalist id="egger-finishes">
+              {availableDecors(p.thickness).map((d) => (
+                <option value={d} key={d} />
+              ))}
+            </datalist>
+          )}
+          {!fibre && (
+            <div className="cb-swatches" role="group" aria-label="Примеры декоров">
+              {decors.map((d) => (
+                <button
+                  key={d}
+                  title={d}
+                  className={'cb-swatch cb-' + samples(d)}
+                  aria-label={d}
+                  aria-pressed={p.decor === d}
+                  onClick={() => update({ decor: d })}
+                >
+                  {p.decor === d && <Check size={18} />}
+                </button>
+              ))}
+            </div>
+          )}
+          {fibre && (
+            <p className="hint">
+              Оргалит 3,2 мм, до 2715 × 1670 мм. В этом режиме доступны только прямоугольные детали без
+              обработки.
+            </p>
+          )}
           {p.source?.unsupported && (
             <div>
               <p className="hint">{p.source.unsupported}</p>
@@ -186,10 +221,23 @@ export function Controls({
               </button>
             </div>
           )}
-          <details>
+          <details open={more || !!numberIssue} onToggle={(e) => setMore(e.currentTarget.open)}>
             <summary>Номер и примечание</summary>
-            <Num title="Номер детали" unit="" value={p.id} edit={(id) => update({ id })} />
-            <Text title="Примечание" value={p.note} edit={(note) => update({ note })} />
+            <Num
+              title="Номер детали"
+              min={1}
+              max={MAX_ID}
+              problem={numberIssue}
+              unit=""
+              value={p.id}
+              edit={(id) => update({ id })}
+            />
+            <Text
+              title="Примечание"
+              problem={textProblem(p.note, false)}
+              value={p.note}
+              edit={(note) => update({ note })}
+            />
             {p.source && (
               <p>
                 {p.source.book} · строка {p.source.row}
@@ -205,6 +253,9 @@ export function Controls({
     )
   if (step === 'edge') {
     const chosen = p.edges[side]
+    const options = availableEdges(p)
+    const restricted = narrow(p)
+    const allAllowed = !chosen || (!restricted && options.includes(chosen))
     const setEdges = (edges: Cut['edges'], confirmed = p.edgeConfirmed) =>
       update({ edges, edgeConfirmed: confirmed })
     return (
@@ -221,20 +272,43 @@ export function Controls({
           </div>
           <label className="cb-field">
             <span>Кромка · {sideTitle[side].toLowerCase()}</span>
-            <select value={chosen} onChange={(e) => setEdges({ ...p.edges, [side]: e.target.value as Edge })}>
+            <select
+              aria-label={'Кромка · ' + sideTitle[side].toLowerCase()}
+              value={chosen}
+              aria-invalid={!canBand(p, side, chosen)}
+              onChange={(e) => {
+                const edge = e.target.value as Edge
+                if (canBand(p, side, edge)) setEdges({ ...p.edges, [side]: edge })
+              }}
+            >
               {(Object.keys(edgeTitle) as Edge[]).map((k) => (
-                <option key={k} value={k}>
+                <option key={k} value={k} disabled={!canBand(p, side, k)}>
                   {edgeTitle[k]}
+                  {k === 'L' && p.thickness === 8 ? ' · согласовать' : ''}
                 </option>
               ))}
             </select>
           </label>
-          <button className="secondary cb-all" onClick={() => setEdges(ring(chosen), true)}>
+          {restricted && (
+            <p className="hint">
+              При длине меньше 200 мм или ширине меньше 55 мм возможна кромка только на одной стороне по
+              каждой оси. Предусмотрена наценка.
+            </p>
+          )}
+          {!options.includes(chosen) && (
+            <p className="hint warn">После смены толщины замените прежнюю кромку или уберите её.</p>
+          )}
+          <button
+            className="secondary cb-all"
+            disabled={!allAllowed}
+            onClick={() => allAllowed && setEdges(ring(chosen), true)}
+          >
             {chosen ? 'Применить ко всем сторонам' : 'Убрать кромку со всех сторон'}
           </button>
           {sides.some((s) => p.edges[s]) && (
             <Text
               title="Цвет кромки"
+              problem={p.edgeColor ? textProblem(p.edgeColor) : ''}
               value={p.edgeColor}
               edit={(edgeColor) => update({ edgeColor })}
               hint="В тон или артикул"
@@ -268,8 +342,13 @@ export function Controls({
   function change(patch: Partial<Hole>) {
     update({ holes: list.map((v) => (v.key === h.key ? { ...v, ...patch } : v)) })
   }
+  const available = h ? drillTypes(p, h.kind) : []
+  const code = h ? h.diameter + 'x' + h.depth : ''
+  const supported = available.includes(code)
   function addCentre() {
-    const newHole = face(Math.max(0, Math.round(size.b / 2)), Math.max(0, Math.round(size.c / 2)))
+    const newHole =
+      placeDrill(p, Math.round(size.b / 2), Math.round(size.c / 2)) ?? placeDrill(p, size.b / 2, size.c / 2)
+    if (!newHole) return
     update({ holes: [...list, newHole] })
     pick(newHole.key)
     setPlace(false)
@@ -322,43 +401,78 @@ export function Controls({
             <label className="cb-field">
               <span>Сверление</span>
               <select
+                aria-label="Сверление"
                 value={h.kind}
                 onChange={(e) => {
                   const kind = e.target.value as Hole['kind']
-                  change({ kind, depth: kind === 'face' ? 13 : 34, diameter: 8 })
+                  const type = firstDrill(p, kind)
+                  if (type) change({ kind, ...drillConfig(type) })
                 }}
               >
-                <option value="face">На плоскости</option>
+                <option value="face" disabled={!firstDrill(p, 'face')}>
+                  На плоскости
+                </option>
                 {sides.map((s) => (
-                  <option key={s} value={s}>
+                  <option key={s} value={s} disabled={!firstDrill(p, s)}>
                     В торец · {sideTitle[s].toLowerCase()}
                   </option>
                 ))}
               </select>
             </label>
             <div className="cb-pair">
-              {editX && <Num title="От левого края" decimal value={h.x} edit={(x) => change({ x })} />}
-              {editY && <Num title="От верхнего края" decimal value={h.y} edit={(y) => change({ y })} />}
+              {editX && (
+                <Num
+                  key={h.key + code + h.kind + 'x'}
+                  title="От левого края"
+                  {...holeBounds(p, h, 'x')}
+                  decimal
+                  value={h.x}
+                  edit={(x) => change({ x })}
+                />
+              )}
+              {editY && (
+                <Num
+                  key={h.key + code + h.kind + 'y'}
+                  title="От верхнего края"
+                  {...holeBounds(p, h, 'y')}
+                  decimal
+                  value={h.y}
+                  edit={(y) => change({ y })}
+                />
+              )}
             </div>
             <label className="cb-field">
               <span>Диаметр × глубина, мм</span>
               <select
-                value={h.diameter + 'x' + h.depth}
+                aria-label="Диаметр × глубина, мм"
+                value={code}
+                aria-invalid={!supported}
+                disabled={!available.length}
                 onChange={(e) => {
-                  const [diameter, depth] = e.target.value.split('x').map(Number)
-                  change({ diameter, depth })
+                  const next = e.target.value
+                  if (available.includes(next)) change(drillConfig(next))
                 }}
               >
-                {(h.kind === 'face'
-                  ? ['5x13', '8x13', '15x13', '20x13', '35x12', '50x12', '5x0', '8x0', '60x0']
-                  : ['5x34', '8x24', '8x34']
-                ).map((v) => (
+                {!supported && (
+                  <option disabled value={code}>
+                    {available.length
+                      ? h.diameter + ' × ' + (h.depth || 'сквозное') + ' · замените'
+                      : 'Удалите отверстие'}
+                  </option>
+                )}
+                {available.map((v) => (
                   <option key={v} value={v}>
                     {v.replace('x0', ' · сквозное').replace('x', ' × ')}
                   </option>
                 ))}
               </select>
             </label>
+            {h.kind === 'face' && [15, 20, 35].includes(h.diameter) && (
+              <p className="hint">
+                {h.diameter === 35 ? 'Петля' : h.diameter === 15 ? 'Эксцентрик' : 'Усиленный эксцентрик'} · до
+                центра от торца {h.diameter === 35 ? '22,5' : h.diameter === 15 ? '34' : '9,5'} мм.
+              </p>
+            )}
           </>
         )}
         {!h && !place && <p className="hint">Для простой детали можно пропустить этот шаг.</p>}
@@ -378,7 +492,7 @@ export function Controls({
         ) : (
           <button
             className="secondary"
-            disabled={!hasSize || list.length >= 120}
+            disabled={!hasSize || !firstDrill(p, 'face') || list.length >= MAX_HOLES}
             onClick={() => setPlace(true)}
           >
             <Plus />
@@ -389,6 +503,12 @@ export function Controls({
           <button className="textbtn" onClick={() => update({ needsSketch: false })}>
             Подтвердить, что отверстия не нужны
           </button>
+        )}
+        {list.length >= MAX_HOLES && (
+          <p className="hint">На одной детали можно задать до {MAX_HOLES} отверстий.</p>
+        )}
+        {hasSize && !firstDrill(p, 'face') && (
+          <p className="hint">Для этого материала или габарита нет доступного сверления.</p>
         )}
         {!hasSize && <p className="hint">Сначала заполните размеры.</p>}
       </div>

@@ -1,5 +1,6 @@
-import { finished } from './rules'
-import type { Cut, Hole } from './types'
+import { finished, MAX_ID, MAX_QTY, stockLimits, validThickness, canBand } from './limits'
+import { checkDrills, holeBounds } from './drills'
+import { sides, type Concern, type Cut, type Hole } from './types'
 
 // All drawing coordinates are millimetres on landscape A4, independent of the screen DPI.
 const fmt = (n: number) => Number(n.toFixed(3)).toString().replace('.', ',')
@@ -14,7 +15,13 @@ const vertical = (x: number, y: number, body: string) =>
 
 // Draw the dimensions in one local coordinate system, rotated for the right edge.
 // The last clearance is already established by the overall dimension.
-function chain(entries: [number, number][], scale: number, run: number, flip: boolean) {
+function chain(entries: [number, number][], scale: number, run: number, flip: boolean, reverse: boolean) {
+  // При фиксированной привязке от дальнего края ставим на чертеже
+  // непосредственно этот размер, а не разность с округлённым габаритом.
+  if (reverse) {
+    entries = entries.map(([v, gap]) => [run / scale - v, gap])
+    flip = !flip
+  }
   const values = new Map<number, number>()
   for (const [offset, gap] of entries) values.set(offset, Math.min(values.get(offset) ?? Infinity, gap))
   const positions = [0, ...Array.from(values.keys()).sort((a, b) => a - b)]
@@ -40,7 +47,12 @@ function chain(entries: [number, number][], scale: number, run: number, flip: bo
     end = far + 3
   const spans = intervals.map(({ a, b, count, delta }) => {
     const text = count > 1 ? `${count} × ${fmt(delta)}` : fmt(delta)
-    return { start: a * scale, end: b * scale, text, half: text.length * 1.93 + 1 }
+    return {
+      start: a * scale,
+      end: b * scale,
+      text,
+      half: text.length * 1.93 + (text.includes(',') ? 0.3 : 1),
+    }
   })
   // Move short labels beyond a terminal tick. Never reduce font size to fit.
   let occupied = -22
@@ -89,30 +101,48 @@ function drillCode(h: Hole) {
 }
 
 export function drawingSvg(p: Cut): string {
-  if (![p.id, p.qty, p.thickness, p.b, p.c].every((n) => Number.isSafeInteger(n) && n > 0 && n <= 99999))
+  const sheet = stockLimits(p)
+  if (
+    ![p.id, p.qty, p.b, p.c].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    p.b > sheet.b ||
+    p.c > sheet.c ||
+    p.id > MAX_ID ||
+    p.qty > MAX_QTY ||
+    !validThickness(p) ||
+    p.thickness <= 0
+  )
     throw new Error('Укажите номер детали, размеры, количество и толщину.')
-  if (!p.edgeConfirmed || Object.values(p.edges).some((code) => !['', 'L', 'D', 'V'].includes(code)))
+  if (!p.edgeConfirmed || sides.some((s) => !canBand(p, s, p.edges[s])))
     throw new Error('Подтвердите кромку на каждой стороне детали.')
   if (p.needsSketch && !p.holes.length) throw new Error('Укажите отверстия для эскиза.')
   const actual = finished(p)
-  const b = Math.round(actual.b),
-    c = Math.round(actual.c)
+  const { b, c } = actual
+  const issues: Concern[] = []
+  checkDrills(p, issues)
+  const error = issues.find((item) => item.level === 'error')
+  if (error) throw new Error(invalid().message + ' ' + error.detail)
+  let reverseX = false,
+    reverseY = false
+  function markDimension(h: Hole, axis: 'x' | 'y') {
+    const { min, max } = holeBounds(p, h, axis)
+    const n = h[axis]
+    if (n < min - 1e-7 || n > max + 1e-7) throw invalid()
+    const far = (axis === 'x' ? b : c) - n
+    const fixed =
+      h.kind === 'face' &&
+      ((h.diameter === 35 && (Math.abs(far - 22.5) < 1e-7 || Math.abs(far - 22) < 1e-7)) ||
+        (h.diameter === 20 && Math.abs(far - 9.5) < 1e-7) ||
+        (h.diameter === 15 && Math.abs(far - 34) < 1e-7))
+    return fixed || ([5, 8, 15, 20].includes(h.diameter) && Math.abs(far - 8.5) < 1e-7)
+  }
   const groups = new Map<string, Hole[]>()
   for (const h of p.holes) {
     const face = h.kind === 'face',
       horizontal = h.kind === 'top' || h.kind === 'bottom'
     const across = face || horizontal,
       down = face || !horizontal
-    const radius = h.diameter / 2
-    if (
-      ![h.x, h.y, h.depth, radius].every(Number.isFinite) ||
-      radius <= 0 ||
-      h.depth < 0 ||
-      (across && (h.x < radius || h.x + radius > actual.b)) ||
-      (down && (h.y < radius || h.y + radius > actual.c)) ||
-      (!face && (h.depth === 0 || h.depth > (horizontal ? actual.c : actual.b)))
-    )
-      throw invalid()
+    if (across && markDimension(h, 'x')) reverseX = true
+    if (down && markDimension(h, 'y')) reverseY = true
     const type = holeType(h)
     const group = groups.get(type) ?? []
     group.push(h)
@@ -140,7 +170,7 @@ export function drawingSvg(p: Cut): string {
     '<rect width="297" height="210" fill="white"/>',
     '<g fill="none" stroke="black" stroke-width=".32" font-family="Arial, sans-serif">',
     label(9, 14, `Деталь № ${p.id} · ${p.qty} шт.`, 'start', 7.1),
-    label(160, 14, `Плита ${p.thickness} мм`),
+    label(160, 14, `Плита ${fmt(p.thickness)} мм`),
     label(288, 14, 'Для проверки', 'end'),
     line(9, 19, 288, 19),
     `<g transform="translate(${originX} ${originY})">`,
@@ -148,11 +178,11 @@ export function drawingSvg(p: Cut): string {
     line(-2, -13, w + 2, -13),
     tick(0, -13),
     tick(w, -13),
-    label(w / 2, -15, fmt(b)),
+    label(w / 2, -15, fmt(Math.round(b))),
     line(-13, -2, -13, height + 2),
     tick(-13, 0),
     tick(-13, height),
-    vertical(-15, height / 2, label(0, 0, fmt(c))),
+    vertical(-15, height / 2, label(0, 0, fmt(Math.round(c)))),
   ]
   for (const x of [0, w]) out.push(line(x, -1, x, -15))
   for (const y of [0, height]) out.push(line(-1, y, -15, y))
@@ -173,7 +203,7 @@ export function drawingSvg(p: Cut): string {
     const r = Math.max(0.65, (h.diameter * scale) / 2)
     if (face) {
       out.push(
-        `<circle cx="${x}" cy="${y}" r="${r}" stroke-width=".5"/>`,
+        `<circle cx="${x}" cy="${y}" r="${r}" stroke-width=".64"/>`,
         line(x - r - 1, y, x + r + 1, y),
         line(x, y - r - 1, x, y + r + 1),
       )
@@ -251,8 +281,8 @@ export function drawingSvg(p: Cut): string {
     out.push(label(candidate.x, candidate.y + 2, mark.letter))
   }
   out.push(
-    `<g transform="translate(0 ${height})">${chain(xx, sx, w, false)}</g>`,
-    vertical(w, height, chain(yy, sy, height, true)),
+    `<g transform="translate(0 ${height})">${chain(xx, sx, w, false, reverseX)}</g>`,
+    vertical(w, height, chain(yy, sy, height, true, reverseY)),
     '</g>',
   )
   const noteY = 192 - rows * 10

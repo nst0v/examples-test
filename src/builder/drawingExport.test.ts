@@ -59,3 +59,35 @@ describe('Чертёж для сверки на A4', () => {
     expect(svg).toContain('>2 × 32</text>')
   })
 })
+
+describe('Проверки перед сохранением эскиза', () => {
+  const single = (x: number, y: number, diameter: number, depth: number) =>
+    drawingSvg({ ...sample, holes: [{ ...sample.holes[0], x, y, diameter, depth }] })
+  it('показывает специальные отступы от фактического торца с учётом кромки', () => {
+    for (const [diameter, depth, gap] of [
+      [35, 12, 22.5],
+      [20, 13, 9.5],
+      [15, 13, 34],
+      [8, 13, 8.5],
+    ]) {
+      const label = '>' + String(gap).replace('.', ',') + '</text>'
+      expect(single(gap, 100, diameter, depth)).toContain(label)
+      expect(single(749.6 - gap, 100, diameter, depth)).toContain(label)
+      expect(single(200, 429.6 - gap, diameter, depth)).toContain(label)
+    }
+  })
+  it('не округляет введённую дробную привязку в черновике', () => {
+    expect(single(41.25, 100, 8, 13)).toContain('>41,25</text>')
+  })
+  it('блокирует недопустимые размеры, типы, нарушения шага и привязок вне основного UI', () => {
+    expect(() => single(10, 100, 20, 13)).toThrow('9,5')
+    expect(() => single(22.7, 100, 35, 12)).toThrow('22,5')
+    expect(() => single(33, 100, 15, 13)).toThrow('34')
+    expect(() => single(130, 100, 30, 13)).toThrow()
+    expect(() => single(90, 100, 5, 34)).toThrow()
+    expect(() => drawingSvg({ ...sample, b: 2771 })).toThrow()
+    expect(() => drawingSvg({ ...sample, holes: [sample.holes[0], { ...sample.holes[1], y: 408 }] })).toThrow(
+      '32 мм',
+    )
+  })
+})

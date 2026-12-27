@@ -121,8 +121,12 @@ async function run(width, height) {
   await button(/за краем.*79,4/).waitFor()
   await layout('Выход за край')
   await open(/^Скачать( заказ)?$/)
-  await open('Скачать черновик')
-  assert(await button('Excel и эскизы в ZIP', dialog).isDisabled(), 'Экспорт с ошибкой сверления')
+  await button('Перейти к ошибке', dialog).waitFor()
+  assert.equal(
+    await dialog.getByRole('button', { name: /Скачать|ZIP|Excel/ }).count(),
+    0,
+    'Экспорт с ошибкой сверления',
+  )
   await close()
   await field('Ширина распила').fill('406')
   await button(/пересекает край.*3,4/).waitFor()

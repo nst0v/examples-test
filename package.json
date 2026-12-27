@@ -11,7 +11,9 @@
     "test": "npm run import && node --test scripts/import.test.mjs && node scripts/test.mjs",
     "test:browser": "node scripts/browser.mjs && node scripts/gallery.mjs",
     "build:pages": "vite build --mode pages && node scripts/pages.mjs",
-    "test:builder": "node scripts/builder.mjs"
+    "test:builder": "node scripts/builder.mjs",
+    "test:motion": "node scripts/motion.mjs",
+    "test:limits": "node scripts/boundaries.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.1",

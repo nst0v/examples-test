@@ -24,9 +24,13 @@ import {
   MoreHorizontal,
 } from 'lucide-react'
 import { Board } from './Board'
-import { Modal, Text, Controls } from './Controls'
+import { Modal, Controls } from './Controls'
 import { blank, example, samples, uid, needsDrawing, type Step } from './base'
 import { validate } from './rules'
+import { Text } from './Inputs'
+import { contactStatus, contactProblem, contactMax } from './fields'
+import { MAX_ID, validStoredPart, isFibre } from './limits'
+import { placeDrill } from './placement'
 import type { Customer, Cut, Side, Concern } from './types'
 import { drawingSvg, drawingJpeg } from './drawingExport'
 
@@ -56,15 +60,11 @@ function read() {
   try {
     const o = JSON.parse(localStorage.getItem(cacheKey) || 'null') as Order
     if (
-      o?.parts?.length &&
-      o.parts.every(
-        (c) =>
-          c.key &&
-          c.edges &&
-          Array.isArray(c.holes) &&
-          typeof c.decor === 'string' &&
-          typeof c.note === 'string',
-      )
+      Array.isArray(o?.parts) &&
+      o.parts.length > 0 &&
+      o.parts.length <= MAX_ID &&
+      o.parts.every(validStoredPart) &&
+      new Set(o.parts.map((part) => part.key)).size === o.parts.length
     )
       return o
   } catch {}
@@ -115,6 +115,12 @@ export function Builder() {
   const upload = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<Cut[]>([])
   const [out, setOut] = useState('')
+  const [pack, setPack] = useState<boolean | undefined>()
+  const [placeError, warnPlacement] = useState(false)
+  const contacts = contactStatus(customer)
+  useEffect(() => {
+    warnPlacement(false)
+  }, [place, p.key])
   const tray = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = tray.current
@@ -176,10 +182,24 @@ export function Builder() {
     commit({ ...order, parts: parts.map((v) => (v.key === p.key ? { ...v, ...data } : v)) })
   }
   function add(copy = false) {
-    const id = Math.max(0, ...parts.map((v) => (Number.isSafeInteger(v.id) ? v.id : 0))) + 1
+    const used = new Set(parts.map((v) => v.id))
+    if (parts.length >= MAX_ID) {
+      fail(new Error('В этом заказе закончились номера деталей. Начните новый заказ.'))
+      return
+    }
+    let id = Math.max(0, ...used) + 1
+    if (id > MAX_ID) {
+      id = 1
+      while (used.has(id)) id++
+    }
     const item = copy
       ? { ...p, key: uid(), id, source: undefined, holes: p.holes.map((h) => ({ ...h, key: uid() })) }
-      : { ...blank(id), decor: p.decor, thickness: p.thickness || 16 }
+      : {
+          ...blank(id),
+          decor: p.decor,
+          thickness: p.thickness || (isFibre(p) ? 3.2 : 16),
+          edgeConfirmed: isFibre(p),
+        }
     const group = parts.concat(item)
     commit({ ...order, parts: group, current: item.key, demo: false })
     setHole('')
@@ -192,12 +212,26 @@ export function Builder() {
     try {
       const { parseBook } = await import('./excel')
       const loaded: Cut[] = []
+      const packs = new Set<boolean>()
+      if (files.length > Math.ceil(MAX_ID / 30)) throw new Error('В одной загрузке слишком много файлов.')
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) throw new Error('Файл больше 10 МБ.')
-        const rows = parseBook(new Uint8Array(await file.arrayBuffer()), file.name)
+        const meta: { pack?: boolean } = {}
+        const rows = await file.arrayBuffer().then((buffer) => {
+          try {
+            return parseBook(new Uint8Array(buffer), file.name, meta)
+          } catch (error) {
+            throw new Error(
+              file.name + ' · ' + (error instanceof Error ? error.message : 'Не удалось прочитать бланк.'),
+            )
+          }
+        })
+        if (meta.pack !== undefined) packs.add(meta.pack)
         for (const row of rows) loaded.push({ ...row, key: uid() })
       }
       if (!loaded.length) throw new Error('В выбранных файлах нет деталей.')
+      if (loaded.length > MAX_ID) throw new Error('Слишком много деталей для одного заказа.')
+      setPack(packs.size === 1 ? [...packs][0] : undefined)
       setPending(loaded)
       setPanel('load')
     } catch (error) {
@@ -218,12 +252,19 @@ export function Builder() {
     setWorking(true)
     try {
       if (what === 'jpg') {
+        if (alerts.some((a) => a.level === 'error')) throw new Error('Сначала исправьте ошибки детали.')
         saveFile('Деталь ' + p.id + '.jpg', await drawingJpeg(p))
         return
       }
+      if (blocking || contacts.invalid) throw new Error('Сначала исправьте выделенные поля.')
       const { writeBooks } = await import('./excel')
-      const books = writeBooks(parts, customer)
-      const draft = warnings.length > 0 || !customer.name.trim() || !customer.phone.trim()
+      const books = writeBooks(parts, {
+        name: customer.name.trim(),
+        phone: customer.phone.trim(),
+        email: customer.email.trim(),
+        pack: customer.pack,
+      })
+      const draft = warnings.length > 0 || !contacts.complete || (what === 'xls' && count > 0)
       if (what === 'xls' && books.length === 1) {
         saveFile(
           (draft ? 'Черновик — ' : '') + books[0].name,
@@ -373,13 +414,20 @@ export function Builder() {
               selected={selected ?? ''}
               allowNew={place}
               createHole={(h) => {
-                update({ holes: p.holes.concat(h) })
-                setCurrentHole(h.key)
+                const newHole = placeDrill(p, h.x, h.y)
+                if (!newHole) {
+                  warnPlacement(true)
+                  return
+                }
+                update({ holes: p.holes.concat(newHole) })
+                setCurrentHole(newHole.key)
               }}
             />
-            <div className="canvas-hint">
+            <div className={'canvas-hint' + (place && placeError ? ' danger' : '')} aria-live="polite">
               {place
-                ? 'Нажмите в точке сверления'
+                ? placeError
+                  ? 'Слишком близко к краю. Выберите точку внутри детали.'
+                  : 'Нажмите в точке сверления'
                 : step === 'edge'
                   ? 'Выберите сторону детали'
                   : step === 'holes' && p.holes.length
@@ -410,6 +458,7 @@ export function Builder() {
           </div>
           <Controls
             key={p.key}
+            numberIssue={alerts.find((a) => a.field === 'number' && /номер/iu.test(a.title))?.title}
             p={p}
             step={step}
             side={side}
@@ -554,13 +603,28 @@ export function Builder() {
             Распил и кромки будут загружены из Excel. Отверстия из отдельных эскизов нужно ввести вручную.
             Контакты не переносятся.
           </p>
-          <button className="cta" onClick={() => changeOrder(start(pending))}>
+          {pack === undefined && (
+            <p className="warn">
+              Упаковка не указана или отличается в бланках. Проверьте её перед выгрузкой.
+            </p>
+          )}
+          <button
+            className="cta"
+            onClick={() => {
+              changeOrder(start(pending))
+              setCustomer({ ...noContacts, pack: pack ?? true })
+            }}
+          >
             Заменить текущий заказ
           </button>
           {!demo && (
             <button
               className="secondary"
               onClick={() => {
+                if (parts.length + pending.length > MAX_ID) {
+                  fail(new Error('Слишком много деталей для одного заказа.'))
+                  return
+                }
                 commit({ ...order, parts: parts.concat(pending), current: pending[0].key })
                 mode('size')
                 setPending([])
@@ -599,16 +663,56 @@ export function Builder() {
               ))}
             </div>
           )}
-          <button
-            className={warnings.length ? 'secondary' : 'cta'}
-            onClick={() => {
-              setOut('')
-              setPanel('export')
-            }}
-          >
-            {warnings.length ? 'Скачать черновик' : 'К скачиванию'}
-            <ArrowRight />
-          </button>
+          <details className="references">
+            <summary>Правила производства</summary>
+            <p>
+              Проверяются прямоугольные детали. Другие операции и наличие декоров уточните у производства.
+            </p>
+            <p>
+              Номер и количество до 9999, до 120 отверстий на детали — ограничения конструктора. В одном
+              бланке 30 строк.
+            </p>
+            <nav aria-label="Правила ДСП Комплект">
+              {[
+                ['Бланки и размеры', 'instrukcii.html'],
+                ['Распил', 'raspil_dsp.html'],
+                ['Кромка', 'naneseniekromki.html'],
+                ['Сверление', 'i_prisadka.html'],
+                ['Отступы', 'otstup-8mm.html'],
+                ['Прайс-листы', 'ceni.html'],
+                ['Система 32 (PDF)', 'System_32.pdf'],
+              ].map(([label, path]) => (
+                <a href={'https://dspkomplekt.ru/' + path} target="_blank" rel="noreferrer" key={path}>
+                  {label}
+                </a>
+              ))}
+            </nav>
+          </details>
+          {blocking ? (
+            <button
+              className="cta"
+              onClick={() => {
+                const first = warnings.find((v) => v.list.some((a) => a.level === 'error'))!
+                select(
+                  first.part.key,
+                  first.list.find((a) => a.level === 'error'),
+                )
+              }}
+            >
+              Перейти к ошибке <ArrowRight />
+            </button>
+          ) : (
+            <button
+              className={warnings.length ? 'secondary' : 'cta'}
+              onClick={() => {
+                setOut('')
+                setPanel('export')
+              }}
+            >
+              {warnings.length ? 'Скачать черновик' : 'К скачиванию'}
+              <ArrowRight />
+            </button>
+          )}
         </Modal>
       )}
       {panel === 'drawing' && (
@@ -617,7 +721,11 @@ export function Builder() {
             <>
               <img className="sheet-preview" src={preview.src} alt={'Эскиз детали ' + p.id} />
               {!!alerts.length && <p>Есть замечания. Эскиз только для сверки.</p>}
-              <button className="cta" disabled={working} onClick={() => void download('jpg')}>
+              <button
+                className="cta"
+                disabled={working || alerts.some((a) => a.level === 'error')}
+                onClick={() => void download('jpg')}
+              >
                 <FileImage />
                 Скачать JPEG
               </button>
@@ -638,19 +746,28 @@ export function Builder() {
             </p>
           )}
           <details>
-            <summary>Контакты и упаковка</summary>
+            <summary>Контакты и упаковка{contacts.invalid ? ' · проверьте поля' : ''}</summary>
             <Text
               title="Фамилия и имя"
+              mode="text"
+              len={contactMax.name}
+              problem={contactProblem('name', customer.name)}
               edit={(name) => setCustomer({ ...customer, name })}
               value={customer.name}
             />
             <Text
               title="Телефон"
+              mode="tel"
+              len={contactMax.phone}
+              problem={contactProblem('phone', customer.phone)}
               edit={(phone) => setCustomer({ ...customer, phone })}
               value={customer.phone}
             />
             <Text
               title="Электронная почта"
+              mode="email"
+              len={contactMax.email}
+              problem={contactProblem('email', customer.email)}
               edit={(email) => setCustomer({ ...customer, email })}
               value={customer.email}
             />
@@ -664,7 +781,11 @@ export function Builder() {
             </label>
           </details>
           {count > 0 && (
-            <button className="cta" disabled={working || blocking} onClick={() => void download('zip')}>
+            <button
+              className="cta"
+              disabled={working || blocking || contacts.invalid}
+              onClick={() => void download('zip')}
+            >
               <Download />
               {working ? 'Подготовка…' : 'Excel и эскизы в ZIP'}
             </button>
@@ -674,7 +795,7 @@ export function Builder() {
           )}
           <button
             className={count ? 'secondary' : 'cta'}
-            disabled={working}
+            disabled={working || blocking || contacts.invalid}
             onClick={() => void download('xls')}
           >
             <FileSpreadsheet />
@@ -682,7 +803,13 @@ export function Builder() {
           </button>
           {out && <p role="status">{out}</p>}
           <small>
-            Без имени и телефона файл сохранится как черновик. Данные обрабатываются на этом устройстве.
+            {contacts.invalid
+              ? 'Исправьте контакты перед скачиванием.'
+              : !contacts.complete
+                ? 'Без ФИО, телефона и почты получится черновик. '
+                : ''}
+            {count > 0 ? 'В отдельном Excel координат отверстий нет. ' : ''}
+            Данные остаются на устройстве.
           </small>
         </Modal>
       )}

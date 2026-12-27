@@ -12,7 +12,12 @@ export const edgeTitle: Record<Edge, string> = {
   D: '0,8 мм · D',
   V: '2 мм · V',
 }
-export const decors = ['Дуб натуральный', 'Белый матовый', 'Графит', 'Орех']
+export const decors = [
+  'Дуб Бардолино H1145 ST10',
+  'Белый классический W960 ST7',
+  'Графит U961 ST7',
+  'Орех Линкольн H1714 ST19',
+]
 export function uid() {
   return crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)
 }
@@ -70,7 +75,5 @@ export function samples(name: string) {
           : 'neutral'
 }
 
-// The Excel columns list edges by axis but do not distinguish individual sides.
-export const needsDrawing = (p: Cut) =>
-  p.holes.length > 0 ||
-  (p.edgeConfirmed && (p.edges.top !== p.edges.bottom || p.edges.left !== p.edges.right))
+// Plain rectangular panels only go in the workbook (инструкция, п. 9).
+export const needsDrawing = (p: Cut) => p.holes.length > 0
