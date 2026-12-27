@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { example, ring } from './base'
 import { drawingSvg } from './drawingExport'
 import type { Cut } from './types'
 
@@ -30,6 +31,19 @@ function arrows(svg: string) {
 }
 
 describe('Чертёж для сверки на A4', () => {
+  it('расшифровывает каждую используемую кромку один раз, сохраняя обозначения у торцов', () => {
+    const shelf = example()
+    const one = drawingSvg(shelf)
+    expect(one.match(/>D<\/text>/g)).toHaveLength(4)
+    expect(one.match(/>Кромка D — 0,8 мм<\/text>/g)).toHaveLength(1)
+    const mixed = drawingSvg({ ...shelf, edges: { ...ring('D'), left: 'L', right: '' } })
+    expect(mixed).toContain('>Кромка L — 0,4 мм · D — 0,8 мм</text>')
+    expect(mixed.match(/>D<\/text>/g)).toHaveLength(2)
+    expect(mixed.match(/>L<\/text>/g)).toHaveLength(1)
+    expect(drawingSvg({ ...shelf, thickness: 32, edges: ring('V') })).toContain('>Кромка V — 2 мм</text>')
+    expect(drawingSvg({ ...shelf, edges: ring('') })).not.toContain('Кромка')
+  })
+
   it('ставит вершины габаритных стрелок на выносных линиях', () => {
     const svg = drawingSvg(sample)
     const [, width, height] = svg.match(/<rect width="([.\d]+)" height="([.\d]+)" stroke-width="\.64"/)!

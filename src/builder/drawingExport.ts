@@ -1,4 +1,13 @@
-import { finished, MAX_ID, MAX_QTY, stockLimits, validThickness, canBand } from './limits'
+import {
+  availableEdges,
+  canBand,
+  edgeMm,
+  finished,
+  MAX_ID,
+  MAX_QTY,
+  stockLimits,
+  validThickness,
+} from './limits'
 import { checkDrills, fixedOffset, holeBounds } from './drills'
 import { sides, type Concern, type Cut, type Hole } from './types'
 
@@ -225,8 +234,8 @@ function buildDrawing(p: Cut, strict: boolean): string {
     '<rect width="297" height="210" fill="white"/>',
     '<g fill="none" stroke="black" stroke-width=".32" font-family="Arial, sans-serif">',
     label(9, 14, `Деталь № ${p.id} · ${p.qty} шт.`, 'start', 7.1),
-    label(160, 14, `Плита ${fmt(p.thickness)} мм`),
-    label(288, 14, 'Для проверки', 'end'),
+    label(148.5, 14, `Плита ${fmt(p.thickness)} мм`),
+    label(288, 14, 'Для проверки · Без масштаба', 'end'),
     line(9, 19, 288, 19),
     `<g transform="translate(${originX} ${originY})">`,
     `<rect width="${w}" height="${height}" stroke-width=".64"/>`,
@@ -344,11 +353,12 @@ function buildDrawing(p: Cut, strict: boolean): string {
   const noteY = 192 - rows * 10
   out.push(line(9, noteY, 288, noteY))
   notes.forEach((s, i) => out.push(label(i % 2 ? 151 : 9, noteY + 8 + Math.floor(i / 2) * 10, s, 'start')))
-  out.push(
-    label(9, 201, 'Вид на отверстия · Размеры после кромления, мм', 'start'),
-    label(288, 201, 'Без масштаба', 'end'),
-    '</g></svg>',
-  )
+  out.push(label(9, 201, 'Вид на отверстия · Размеры после кромления, мм', 'start'))
+  const bands = availableEdges(p)
+    .filter((code) => code && sides.some((side) => edge[side] === code))
+    .map((code) => `${code} — ${fmt(edgeMm(code))} мм`)
+  if (bands.length) out.push(label(288, 201, 'Кромка ' + bands.join(' · '), 'end', 5.9))
+  out.push('</g></svg>')
   return out.join('')
 }
 
